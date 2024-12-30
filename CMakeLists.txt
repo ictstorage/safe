@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.10)
+
+project(safe)
+
+include_directories(src/include)
+
+file(GLOB SAFE_LIB_SOURCES src/*.cc src/**/*.cc)
+file(GLOB TEST_SOURCES test/*.cc test/**/*.cc)
+
+add_library(${PROJECT_NAME} STATIC ${SAFE_LIB_SOURCES})
+
+foreach(TEST_SOURCE ${TEST_SOURCES})
+    get_filename_component(TEST_NAME ${TEST_SOURCE} NAME_WE)
+    get_filename_component(TEST_DIR ${TEST_SOURCE} DIRECTORY)
+    string(REPLACE "${CMAKE_SOURCE_DIR}/test" "${CMAKE_BINARY_DIR}/test" TEST_OUTPUT_DIR ${TEST_DIR})
+    add_executable(${TEST_NAME} ${TEST_SOURCE})
+    set_target_properties(${TEST_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${TEST_OUTPUT_DIR})
+    target_link_libraries(${TEST_NAME} ${PROJECT_NAME})
+endforeach()
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# DEBUG_LOG will be passed to program as a macro.
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_definitions(-DDEBUG_LOG=1)
+    message(STATUS "------!!!--------")
+    message(STATUS "Debug log is ON")
+    message(STATUS "------!!!--------")
+else()
+    add_definitions(-DDEBUG_LOG=2)
+endif()
