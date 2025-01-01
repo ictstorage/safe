@@ -1,0 +1,120 @@
+#ifndef PAGEMAP_HH
+#define PAGEMAP_HH
+
+#include "common/debug_info.hh"
+#include "mm.hh"
+#include <cstdint>
+#include <cstring>
+
+class PageMap {
+public:
+    PageMap(uint32_t first_level_bit, uint32_t second_level_bit)
+        : first_level_bit(first_level_bit), second_level_bit(second_level_bit) {
+        if (first_level_bit + second_level_bit + mm::page_shift_ != 48) {
+            common::error("PageMap: first_level_bit + second_level_bit + page_shift_ must be 48");
+        }
+
+        first_level_mask = (1 << first_level_bit) - 1;
+        second_level_mask = (1 << second_level_bit) - 1;
+
+        first_level_size = 1 << first_level_bit;
+        second_level_size = 1 << second_level_bit;
+
+        radix_tree_ = new uint64_t*[first_level_size];
+        std::memset(radix_tree_, 0, first_level_size * sizeof(uint64_t*));
+    }
+
+    ~PageMap() {
+        for (uint32_t i = 0; i < first_level_size; ++i) {
+            delete[] radix_tree_[i];
+        }
+        delete[] radix_tree_;
+    }
+
+    // Insert a value into the PageMap
+    void insert(uint64_t key, uint64_t value) {
+        uint32_t first_level_index = (key >> second_level_bit) & first_level_mask;
+        uint32_t second_level_index = key & second_level_mask;
+
+        if (radix_tree_[first_level_index] == nullptr) {
+            radix_tree_[first_level_index] = new uint64_t[second_level_size];
+            std::memset(radix_tree_[first_level_index], 0, second_level_size * sizeof(uint64_t));
+        }
+
+        radix_tree_[first_level_index][second_level_index] = value;
+    }
+
+    // Retrieve a value from the PageMap
+    bool get(uint64_t key, uint64_t &value) const {
+        uint32_t first_level_index = (key >> second_level_bit) & first_level_mask;
+        uint32_t second_level_index = key & second_level_mask;
+
+        if (radix_tree_[first_level_index] == nullptr) {
+            return false;
+        }
+
+        value = radix_tree_[first_level_index][second_level_index];
+        return true;
+    }
+
+    // Find the neighborhood key in the PageMap
+    bool find_left_neighborhood(uint64_t key, uint64_t &neighborhood) const {
+        int first_level_index = static_cast<int>((key >> second_level_bit) & first_level_mask);
+        int second_level_index = static_cast<int>(key & second_level_mask);
+
+        if (radix_tree_[first_level_index] == nullptr) {
+            return false;
+        }
+
+        second_level_index --;
+        for (uint32_t i = first_level_index; i >= 0; i --) {
+            if (radix_tree_[i] != nullptr) {
+                for (uint32_t j = second_level_index; j >= 0; j --) {
+                    if (radix_tree_[i][j] != 0) {
+                        neighborhood = radix_tree_[i][j];
+                        return true;
+                    }
+                }
+            }
+            second_level_index = second_level_size - 1;
+        }
+
+        return false;
+    }
+
+    bool find_right_neighborhood(uint64_t key, uint64_t &neighborhood) const {
+        int first_level_index = static_cast<int>((key >> second_level_bit) & first_level_mask);
+        int second_level_index = static_cast<int>(key & second_level_mask);
+
+        if (radix_tree_[first_level_index] == nullptr) {
+            return false;
+        }
+
+        second_level_index ++;
+        for (uint32_t i = first_level_index; i < first_level_size; i ++) {
+            if (radix_tree_[i] != nullptr) {
+                for (uint32_t j = second_level_index; j < second_level_size; j ++) {
+                    if (radix_tree_[i][j] != 0) {
+                        neighborhood = radix_tree_[i][j];
+                        return true;
+                    }
+                }
+            }
+            second_level_index = 0;
+        }
+
+        return false;
+    }
+
+
+private:
+    uint32_t first_level_bit;
+    uint32_t second_level_bit;
+    uint64_t first_level_mask;
+    uint64_t second_level_mask;
+    uint32_t first_level_size;
+    uint32_t second_level_size;
+    uint64_t** radix_tree_;
+};
+
+#endif // PAGEMAP_HH
