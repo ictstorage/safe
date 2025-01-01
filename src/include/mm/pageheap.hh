@@ -13,7 +13,9 @@ class PageHeap {
 public:
     PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t min_mmap_pages)
         : max_pages_usage_(max_pages_usage),
-        max_small_slab_pages_(max_small_slab_pages), min_mmap_pages_(min_mmap_pages), used_pages_(0) {
+        max_small_slab_pages_(max_small_slab_pages), min_mmap_pages_(min_mmap_pages), mmapped_pages_(0),
+        free_pages_(0)
+        {
             pageheap_lock = pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
         }
     ~PageHeap();
@@ -36,16 +38,16 @@ private:
     const uint64_t max_pages_usage_;
 
     Slab** free_small_slab_list;
-    uint64_t used_pages_;
+    uint64_t free_pages_; // pages available for slab allocation
+    uint64_t mmapped_pages_; // pages mmapped from system
     std::set<Slab*, SlabComparatorWithSize> free_large_slab_set;
 
     // Same as TCMalloc, PageHeap uses a global spinlock to protect the data structures
     pthread_spinlock_t pageheap_lock;
     // TODO: add pagemap
     // PageMap pagemap; // read without lock, write requires lock
-    // std::set<typename Key, typename Compare, typename Allocator> free_large_slab_set;
 
-    // Allocate_large_slab from large_slab_set
+    // Allocate_large_slab not smaller than num_pages from large_slab_set
     // If no available slab, then request system
     // If system hugepages used up, then return nullptr
     Slab* allocate_large_slab(uint32_t num_pages);
@@ -58,7 +60,8 @@ private:
 
     // Split slab into splits_num slabs with num_pages, and put back rest slabs.
     // Return the slab array of the splits.
-    Slab* split_slab(Slab* slab, uint32_t num_pages, uint32_t splits_num);
+    // slab will be deleted, and set to nullptr.
+    void split_slab(Slab** slab, uint32_t num_pages, Slab** splits, uint32_t splits_num);
 };
 
 } // namespace mm

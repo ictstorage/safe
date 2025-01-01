@@ -4,6 +4,8 @@ project(safe)
 
 include_directories(src/include)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 file(GLOB SAFE_LIB_SOURCES src/*.cc src/**/*.cc)
 file(GLOB TEST_SOURCES test/*.cc test/**/*.cc)
 
@@ -15,7 +17,7 @@ foreach(TEST_SOURCE ${TEST_SOURCES})
     string(REPLACE "${CMAKE_SOURCE_DIR}/test" "${CMAKE_BINARY_DIR}/test" TEST_OUTPUT_DIR ${TEST_DIR})
     add_executable(${TEST_NAME} ${TEST_SOURCE})
     set_target_properties(${TEST_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${TEST_OUTPUT_DIR})
-    target_link_libraries(${TEST_NAME} ${PROJECT_NAME})
+    target_link_libraries(${TEST_NAME} ${PROJECT_NAME} pthread)
 endforeach()
 
 if(NOT CMAKE_BUILD_TYPE)

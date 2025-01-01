@@ -3,7 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include "../common/macros.hh"
+#include "common/macros.hh"
 
 namespace mm {
 
@@ -16,6 +16,10 @@ public:
     // get number of pages
     uint32_t get_num_pages() const {
         return num_pages;
+    }
+
+    void* get_start_addr() const {
+        return start_addr;
     }
 
 private:

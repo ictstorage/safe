@@ -23,16 +23,6 @@ To get started with SAFE, follow these steps:
 
 ## Usage
 
-Refer to the `USAGE.md` file for detailed instructions on how to use SAFE in your environment.
-
-## Contributing
-
-We welcome contributions to SAFE! Please see the `CONTRIBUTING.md` file for guidelines on how to contribute.
-
-## License
-
-This project is licensed under the MIT License. See the `LICENSE` file for more details.
-
 ## Contact
 
 For any questions or inquiries, please contact us at [email@example.com](mailto:email@example.com).

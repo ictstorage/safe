@@ -10,8 +10,8 @@ namespace mm {
 #define MiB (1024ULL * KiB)
 #define GiB (1024ULL * MiB)
 
-const uint64_t page_size_ = 16 * KiB;
-
+const uint32_t page_shift_ = 13;
+const uint32_t page_size_ = 1 << page_shift_;
 
 } // namespace mm
 
