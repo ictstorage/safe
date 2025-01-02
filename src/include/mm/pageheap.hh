@@ -4,6 +4,9 @@
 #include <pthread.h>
 #include <set>
 #include <cstdint>
+#include <vector>
+#include "common/normal_list.hh"
+#include "mm/pagemap.hh"
 #include "slab.hh"
 #include "common/macros.hh"
 
@@ -14,11 +17,13 @@ public:
     PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t min_mmap_pages)
         : max_pages_usage_(max_pages_usage),
         max_small_slab_pages_(max_small_slab_pages), min_mmap_pages_(min_mmap_pages), mmapped_pages_(0),
-        free_pages_(0)
+        free_pages_(0), pagemap(first_level_bit, second_level_bit), free_small_slab_lists(max_small_slab_pages_)
         {
-            pageheap_lock = pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
+            pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
         }
-    ~PageHeap();
+    ~PageHeap() {
+        pthread_spin_destroy(&pageheap_lock);
+    }
     DISALLOW_COPY_AND_MOVE(PageHeap);
 
     // Allocate a slab with num_pages pages.
@@ -31,21 +36,27 @@ public:
     Slab* batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages);
     void release_slab(Slab* slab);
 
+    // Check the integrity of the pagemap.
+    // Used for testing.
+    bool check_pagemap_integrity();
+
 private:
     // Page size is defined by SAFE, not by system-defined 4KB page
     const uint32_t max_small_slab_pages_; // 128 default
     const uint64_t min_mmap_pages_; // 2MB hugepage default
     const uint64_t max_pages_usage_;
 
-    Slab** free_small_slab_list;
+    std::vector<common::LinkedList<Slab*>> free_small_slab_lists;
     uint64_t free_pages_; // pages available for slab allocation
     uint64_t mmapped_pages_; // pages mmapped from system
     std::set<Slab*, SlabComparatorWithSize> free_large_slab_set;
 
     // Same as TCMalloc, PageHeap uses a global spinlock to protect the data structures
     pthread_spinlock_t pageheap_lock;
-    // TODO: add pagemap
-    // PageMap pagemap; // read without lock, write requires lock
+
+    const uint32_t first_level_bit = 20;
+    const uint32_t second_level_bit = 15;
+    PageMap pagemap; // read without lock, write requires lock
 
     // Allocate_large_slab not smaller than num_pages from large_slab_set
     // If no available slab, then request system

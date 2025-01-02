@@ -4,6 +4,10 @@ project(safe)
 
 include_directories(src/include)
 
+# If the glibc version is compatiable with g++
+# just comment this line
+set(CMAKE_CXX_COMPILER "g++-9")
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 file(GLOB SAFE_LIB_SOURCES src/*.cc src/**/*.cc)

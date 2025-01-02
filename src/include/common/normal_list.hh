@@ -3,7 +3,6 @@
 
 namespace common {
 
-
 template <typename T>
 class LinkedListNode {
 public:
@@ -18,9 +17,10 @@ template <typename T>
 class LinkedList {
 private:
     LinkedListNode<T>* head;
+    LinkedListNode<T>* tail;
 
 public:
-    LinkedList() : head(nullptr) {}
+    LinkedList() : head(nullptr), tail(nullptr) {}
 
     ~LinkedList() {
         LinkedListNode<T>* current = head;
@@ -37,8 +37,21 @@ public:
         newNode->next = head;
         if (head != nullptr) {
             head->prev = newNode;
+        } else {
+            tail = newNode;
         }
         head = newNode;
+    }
+
+    void append(T value) {
+        LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
+        newNode->prev = tail;
+        if (tail != nullptr) {
+            tail->next = newNode;
+        } else {
+            head = newNode;
+        }
+        tail = newNode;
     }
 
     void remove(T value) {
@@ -58,6 +71,8 @@ public:
 
         if (current->next != nullptr) {
             current->next->prev = current->prev;
+        } else {
+            tail = current->prev;
         }
 
         delete current;

@@ -9,8 +9,8 @@ namespace mm {
 
 class Slab {
 public:
-    Slab(void* addr, size_t size);
-    ~Slab();
+    Slab(void* addr, size_t size) : start_addr(addr), num_pages(size) {}
+    ~Slab() {}
     DISALLOW_COPY_AND_MOVE(Slab);
 
     // get number of pages
@@ -29,8 +29,8 @@ private:
 
 class SlabComparatorWithSize {
 public:
-    bool operator()(const Slab& lhs, const Slab& rhs) const {
-        return lhs.get_num_pages() < rhs.get_num_pages();
+    bool operator()(const Slab* lhs, const Slab* rhs) const {
+        return lhs->get_num_pages() < rhs->get_num_pages();
     }
 };
 

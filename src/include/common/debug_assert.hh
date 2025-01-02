@@ -12,7 +12,7 @@ namespace common {
 #ifdef NDEBUG
     #define DEBUG_ASSERT(condition, message) ((void)0)
 #else
-    #define debug_assert(condition, message) \
+    #define DEBUG_ASSERT(condition, message) \
         do { \
             if (!(condition)) { \
                 std::cerr << "Assertion `" #condition "` failed in " << __FILE__ \

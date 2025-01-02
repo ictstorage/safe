@@ -25,7 +25,7 @@ static inline void error(const char* format, ...) {
 
     va_end(args);
 
-    std::cout << "Error: " << buffer << std::endl;
+    std::cout << "[Error]: " << buffer << std::endl;
 }
 
 static inline void debug(const char* format, ...) {
