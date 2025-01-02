@@ -15,7 +15,7 @@ enum SlabStatus {
 
 class Slab {
 public:
-    Slab(void* addr, size_t size) : start_addr(addr), num_pages(size) {
+    Slab(void *addr, size_t size) : start_addr(addr), num_pages(size) {
         stat = SlabStatus::FREE;
     }
     ~Slab() {}
@@ -35,7 +35,7 @@ public:
     }
 
 private:
-    void* start_addr;
+    void *start_addr;
     uint32_t num_pages;
     SlabStatus stat;
 };

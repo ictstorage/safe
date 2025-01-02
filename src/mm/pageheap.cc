@@ -9,7 +9,7 @@
 
 namespace mm {
 
-Slab* PageHeap::allocate_slab(uint32_t num_pages) {
+Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     pthread_spin_lock(&pageheap_lock);
     Slab *slab = nullptr;
 
@@ -37,12 +37,12 @@ Slab* PageHeap::allocate_slab(uint32_t num_pages) {
     return slab;
 }
 
-Slab* PageHeap::allocate_large_slab(uint32_t num_pages) {
+Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     // Find a free large slab not smaller than num_pages.
     Slab lb(nullptr, num_pages);
     auto it = free_large_slab_set.lower_bound(&lb);
     if (it != free_large_slab_set.end()) {
-        Slab* slab = *it;
+        Slab *slab = *it;
         free_large_slab_set.erase(it);
         return slab;
     }
@@ -73,7 +73,7 @@ Slab* PageHeap::allocate_large_slab(uint32_t num_pages) {
     return new_slab;
 }
 
-void PageHeap::split_slab(Slab** slab, uint32_t num_pages, Slab** splits, uint32_t splits_num) {
+void PageHeap::split_slab(Slab **slab, uint32_t num_pages, Slab **splits, uint32_t splits_num) {
     DEBUG_ASSERT((*slab)->get_num_pages() >= num_pages * splits_num, "Split slab failed: slab is too small");
     uint64_t start_addr = reinterpret_cast<uint64_t>((*slab)->get_start_addr());
     auto slab_num_pages = (*slab)->get_num_pages();
@@ -89,7 +89,7 @@ void PageHeap::split_slab(Slab** slab, uint32_t num_pages, Slab** splits, uint32
 
     // Split the slab into splits_num slabs with num_pages.
     for (uint32_t i = 0; i < splits_num; i++) {
-        auto new_slab_start_addr = reinterpret_cast<void*>(start_addr + i * num_pages * mm::page_size_);
+        auto new_slab_start_addr = reinterpret_cast<void *>(start_addr + i * num_pages * mm::page_size_);
         splits[i] = new Slab(new_slab_start_addr, num_pages);
         pagemap.insert(reinterpret_cast<uint64_t>(new_slab_start_addr), reinterpret_cast<uint64_t>(splits[i]));
     }
@@ -99,7 +99,7 @@ void PageHeap::split_slab(Slab** slab, uint32_t num_pages, Slab** splits, uint32
     }
 
     // Add back the rest slab.
-    auto rest_slab_start_addr = reinterpret_cast<void*>(start_addr + splits_num * num_pages * mm::page_size_);
+    auto rest_slab_start_addr = reinterpret_cast<void *>(start_addr + splits_num * num_pages * mm::page_size_);
     auto rest_slab_num_pages = slab_num_pages - num_pages * splits_num;
     auto rest_slab = new Slab(rest_slab_start_addr, rest_slab_num_pages);
     pagemap.insert(reinterpret_cast<uint64_t>(rest_slab_start_addr), reinterpret_cast<uint64_t>(rest_slab));
@@ -112,7 +112,7 @@ void PageHeap::split_slab(Slab** slab, uint32_t num_pages, Slab** splits, uint32
     }
 }
 
-Slab* PageHeap::find_free_small_slab(uint32_t num_pages) {
+Slab *PageHeap::find_free_small_slab(uint32_t num_pages) {
     for (uint32_t i = num_pages; i <= max_small_slab_pages_; i++) {
         auto _l = &free_small_slab_lists[i];
         if (!_l->empty()) {
@@ -124,13 +124,13 @@ Slab* PageHeap::find_free_small_slab(uint32_t num_pages) {
     return nullptr;
 }
 
-Slab* PageHeap::try_merge_left_slab(Slab* slab) {
+Slab *PageHeap::try_merge_left_slab(Slab *slab) {
     uint64_t left_neighbor = 0;
     bool found_left = pagemap.find_left_neighborhood(reinterpret_cast<uint64_t>(slab->get_start_addr()), &left_neighbor);
     if (!found_left) {
         return slab;
     }
-    Slab* left_slab = reinterpret_cast<Slab*>(left_neighbor);
+    Slab *left_slab = reinterpret_cast<Slab *>(left_neighbor);
     if (reinterpret_cast<uint64_t>(left_slab->get_start_addr()) + mm::page_size_ * left_slab->get_num_pages() !=
         reinterpret_cast<uint64_t>(slab->get_start_addr())) {
             common::error("Two adjacent slabs are not next to each other");
@@ -158,13 +158,13 @@ Slab* PageHeap::try_merge_left_slab(Slab* slab) {
     return try_merge_left_slab(new_slab);
 }
 
-Slab* PageHeap::try_merge_right_slab(Slab* slab) {
+Slab *PageHeap::try_merge_right_slab(Slab *slab) {
     uint64_t r_neighbor = 0;
     bool found_r = pagemap.find_right_neighborhood(reinterpret_cast<uint64_t>(slab->get_start_addr()), &r_neighbor);
     if (!found_r) {
         return slab;
     }
-    Slab* r_slab = reinterpret_cast<Slab*>(r_neighbor);
+    Slab *r_slab = reinterpret_cast<Slab *>(r_neighbor);
     if (reinterpret_cast<uint64_t>(slab->get_start_addr()) + mm::page_size_ * slab->get_num_pages() !=
         reinterpret_cast<uint64_t>(r_slab->get_start_addr())) {
             common::error("Two adjacent slabs are not next to each other");
@@ -191,7 +191,7 @@ Slab* PageHeap::try_merge_right_slab(Slab* slab) {
     return try_merge_right_slab(new_slab);
 }
 
-void PageHeap::release_slab(Slab* slab) {
+void PageHeap::release_slab(Slab *slab) {
     pthread_spin_lock(&pageheap_lock);
     free_pages_ += slab->get_num_pages();
     auto merged_slab = merge_adjacent_slabs(slab);
@@ -204,23 +204,22 @@ void PageHeap::release_slab(Slab* slab) {
     pthread_spin_unlock(&pageheap_lock);
 }
 
-Slab* PageHeap::merge_adjacent_slabs(Slab* slab) {
-    Slab* new_slab = try_merge_left_slab(slab);
+Slab *PageHeap::merge_adjacent_slabs(Slab *slab) {
+    Slab *new_slab = try_merge_left_slab(slab);
     return try_merge_right_slab(new_slab);
-
 }
 
 bool PageHeap::check_pagemap_integrity() {
     auto first_key = pagemap.get_first_key();
-    Slab* prev_slab = nullptr;
+    Slab *prev_slab = nullptr;
     for (uint64_t key = first_key; key != 0; key = pagemap.get_next_key(key)) {
         uint64_t value = 0;
         if (!pagemap.get(key, value)) {
             common::error("Failed to get value for key %lu", key);
             return false;
         }
-        Slab* slab = reinterpret_cast<Slab*>(value);
-        if (slab->get_start_addr() != reinterpret_cast<void*>(key)) {
+        Slab *slab = reinterpret_cast<Slab *>(value);
+        if (slab->get_start_addr() != reinterpret_cast<void *>(key)) {
             common::error("Key %lu does not match the start address of the slab", key);
             return false;
         }
