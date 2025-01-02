@@ -32,7 +32,28 @@ public:
         }
     }
 
-    void insert(T value) {
+    bool empty() {
+        return head == nullptr;
+    }
+
+    T pop_front() {
+        if (head == nullptr) {
+            return T();
+        }
+
+        LinkedListNode<T>* node = head;
+        T value = node->data;
+        head = head->next;
+        if (head != nullptr) {
+            head->prev = nullptr;
+        } else {
+            tail = nullptr;
+        }
+        delete node;
+        return value;
+    }
+
+    void insert_head(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->next = head;
         if (head != nullptr) {
@@ -43,7 +64,7 @@ public:
         head = newNode;
     }
 
-    void append(T value) {
+    void push_back(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->prev = tail;
         if (tail != nullptr) {

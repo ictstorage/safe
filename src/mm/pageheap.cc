@@ -108,17 +108,106 @@ void PageHeap::split_slab(Slab** slab, uint32_t num_pages, Slab** splits, uint32
     } else {
         // Add the rest slab to the free_small_slab_list.
         auto _l = &free_small_slab_lists[rest_slab_num_pages];
-        _l->insert(rest_slab);
+        _l->insert_head(rest_slab);
     }
 }
 
 Slab* PageHeap::find_free_small_slab(uint32_t num_pages) {
-    // Function body to be implemented
+    for (uint32_t i = num_pages; i <= max_small_slab_pages_; i++) {
+        auto _l = &free_small_slab_lists[i];
+        if (!_l->empty()) {
+            auto slab = _l->pop_front();
+            DEBUG_ASSERT(slab->get_num_pages() == i, "Find free small slab failed: slab size does not match");
+            return slab;
+        }
+    }
     return nullptr;
 }
 
-void PageHeap::merge_adjacent_slabs(Slab* slab) {
-    // Function body to be implemented
+Slab* PageHeap::try_merge_left_slab(Slab* slab) {
+    uint64_t left_neighbor = 0;
+    bool found_left = pagemap.find_left_neighborhood(reinterpret_cast<uint64_t>(slab->get_start_addr()), &left_neighbor);
+    if (!found_left) {
+        return slab;
+    }
+    Slab* left_slab = reinterpret_cast<Slab*>(left_neighbor);
+    if (reinterpret_cast<uint64_t>(left_slab->get_start_addr()) + mm::page_size_ * left_slab->get_num_pages() !=
+        reinterpret_cast<uint64_t>(slab->get_start_addr())) {
+            common::error("Two adjacent slabs are not next to each other");
+            return slab;
+    }
+    // If the left slab is not free, return the slab.
+    if (left_slab->get_stat() != SlabStatus::FREE) {
+        return slab;
+    }
+
+    // Merge the two slabs.
+    auto new_slab = new Slab(left_slab->get_start_addr(), left_slab->get_num_pages() + slab->get_num_pages());
+    pagemap.remove(reinterpret_cast<uint64_t>(left_slab->get_start_addr()));
+    pagemap.remove(reinterpret_cast<uint64_t>(slab->get_start_addr()));
+    pagemap.insert(reinterpret_cast<uint64_t>(new_slab->get_start_addr()), reinterpret_cast<uint64_t>(new_slab));
+    // Find left_slab in free_small_slab_list and free_large_slab_set.
+    if (left_slab->get_num_pages() > max_small_slab_pages_) {
+        free_large_slab_set.erase(left_slab);
+    } else {
+        auto _l = &free_small_slab_lists[left_slab->get_num_pages()];
+        _l->remove(left_slab);
+    }
+    delete left_slab;
+    delete slab;
+    return try_merge_left_slab(new_slab);
+}
+
+Slab* PageHeap::try_merge_right_slab(Slab* slab) {
+    uint64_t r_neighbor = 0;
+    bool found_r = pagemap.find_right_neighborhood(reinterpret_cast<uint64_t>(slab->get_start_addr()), &r_neighbor);
+    if (!found_r) {
+        return slab;
+    }
+    Slab* r_slab = reinterpret_cast<Slab*>(r_neighbor);
+    if (reinterpret_cast<uint64_t>(slab->get_start_addr()) + mm::page_size_ * slab->get_num_pages() !=
+        reinterpret_cast<uint64_t>(r_slab->get_start_addr())) {
+            common::error("Two adjacent slabs are not next to each other");
+            return slab;
+    }
+    if (r_slab->get_stat() != SlabStatus::FREE) {
+        return slab;
+    }
+
+    // Merge the two slabs.
+    auto new_slab = new Slab(slab->get_start_addr(), r_slab->get_num_pages() + slab->get_num_pages());
+    pagemap.remove(reinterpret_cast<uint64_t>(r_slab->get_start_addr()));
+    pagemap.remove(reinterpret_cast<uint64_t>(slab->get_start_addr()));
+    pagemap.insert(reinterpret_cast<uint64_t>(new_slab->get_start_addr()), reinterpret_cast<uint64_t>(new_slab));
+    // Find left_slab in free_small_slab_list and free_large_slab_set.
+    if (r_slab->get_num_pages() > max_small_slab_pages_) {
+        free_large_slab_set.erase(r_slab);
+    } else {
+        auto _l = &free_small_slab_lists[r_slab->get_num_pages()];
+        _l->remove(r_slab);
+    }
+    delete r_slab;
+    delete slab;
+    return try_merge_right_slab(new_slab);
+}
+
+void PageHeap::release_slab(Slab* slab) {
+    pthread_spin_lock(&pageheap_lock);
+    free_pages_ += slab->get_num_pages();
+    auto merged_slab = merge_adjacent_slabs(slab);
+    if (merged_slab->get_num_pages() > max_small_slab_pages_) {
+        free_large_slab_set.insert(merged_slab);
+    } else {
+        auto _l = &free_small_slab_lists[merged_slab->get_num_pages()];
+        _l->insert_head(merged_slab);
+    }
+    pthread_spin_unlock(&pageheap_lock);
+}
+
+Slab* PageHeap::merge_adjacent_slabs(Slab* slab) {
+    Slab* new_slab = try_merge_left_slab(slab);
+    return try_merge_right_slab(new_slab);
+
 }
 
 bool PageHeap::check_pagemap_integrity() {

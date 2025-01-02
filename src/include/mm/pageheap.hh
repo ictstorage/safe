@@ -67,7 +67,11 @@ private:
     Slab* find_free_small_slab(uint32_t num_pages);
 
     // Merge adjacent slabs.
-    void merge_adjacent_slabs(Slab* slab);
+    // Return the merged slab.
+    Slab* merge_adjacent_slabs(Slab* slab);
+
+    Slab* try_merge_left_slab(Slab* slab);
+    Slab* try_merge_right_slab(Slab* slab);
 
     // Split slab into splits_num slabs with num_pages, and put back rest slabs.
     // Return the slab array of the splits.

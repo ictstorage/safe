@@ -7,11 +7,23 @@
 
 namespace mm {
 
+enum SlabStatus {
+    FREE,
+    THREAD_LOCAL,
+    CENTRAL_CACHE
+};
+
 class Slab {
 public:
-    Slab(void* addr, size_t size) : start_addr(addr), num_pages(size) {}
+    Slab(void* addr, size_t size) : start_addr(addr), num_pages(size) {
+        stat = SlabStatus::FREE;
+    }
     ~Slab() {}
     DISALLOW_COPY_AND_MOVE(Slab);
+
+    SlabStatus get_stat() const {
+        return stat;
+    }
 
     // get number of pages
     uint32_t get_num_pages() const {
@@ -25,6 +37,7 @@ public:
 private:
     void* start_addr;
     uint32_t num_pages;
+    SlabStatus stat;
 };
 
 class SlabComparatorWithSize {
