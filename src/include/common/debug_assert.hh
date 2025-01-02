@@ -9,9 +9,10 @@
 
 namespace common {
 
-#ifdef NDEBUG
-    #define DEBUG_ASSERT(condition, message) ((void)0)
-#else
+#define ASSERT_ON 1
+
+#ifdef ASSERT_SWITCH
+#if ASSERT_SWITCH == ASSERT_ON
     #define DEBUG_ASSERT(condition, message) \
         do { \
             if (!(condition)) { \
@@ -20,6 +21,12 @@ namespace common {
                 std::abort(); \
             } \
         } while (false)
+
+#else
+    #define DEBUG_ASSERT(condition, message) ((void)0)
+#endif
+#else
+    #define DEBUG_ASSERT(condition, message) ((void)0)
 #endif
 
 } // namespace common

@@ -37,3 +37,11 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 else()
     add_definitions(-DDEBUG_LOG=2)
 endif()
+
+# ASSERT_SWITCH will be passed to program as a macro.
+if (true)
+    add_definitions(-DASSERT_SWITCH=1)
+    message(STATUS "------!!!--------")
+    message(STATUS "ASSERT is ON")
+    message(STATUS "------!!!--------")
+endif()
