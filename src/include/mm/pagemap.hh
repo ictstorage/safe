@@ -73,7 +73,7 @@ public:
     }
 
     // Find the neighborhood key in the PageMap
-    bool find_left_neighborhood(uint64_t key, uint64_t &neighborhood) const {
+    bool find_left_neighborhood(uint64_t key, uint64_t *neighborhood) const {
         key = key >> mm::page_shift_;
         int first_level_index = static_cast<int>((key >> second_level_bit) & first_level_mask);
         int second_level_index = static_cast<int>(key & second_level_mask);
@@ -87,7 +87,7 @@ public:
             if (radix_tree_[i] != nullptr) {
                 for (uint32_t j = second_level_index; j >= 0; j --) {
                     if (radix_tree_[i][j] != 0) {
-                        neighborhood = radix_tree_[i][j];
+                        *neighborhood = radix_tree_[i][j];
                         return true;
                     }
                 }
@@ -98,7 +98,7 @@ public:
         return false;
     }
 
-    bool find_right_neighborhood(uint64_t key, uint64_t &neighborhood) const {
+    bool find_right_neighborhood(uint64_t key, uint64_t *neighborhood) const {
         key = key >> mm::page_shift_;
         int first_level_index = static_cast<int>((key >> second_level_bit) & first_level_mask);
         int second_level_index = static_cast<int>(key & second_level_mask);
@@ -112,7 +112,7 @@ public:
             if (radix_tree_[i] != nullptr) {
                 for (uint32_t j = second_level_index; j < second_level_size; j ++) {
                     if (radix_tree_[i][j] != 0) {
-                        neighborhood = radix_tree_[i][j];
+                        *neighborhood = radix_tree_[i][j];
                         return true;
                     }
                 }

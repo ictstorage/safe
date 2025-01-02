@@ -20,7 +20,7 @@ int main() {
         pm.insert(0x1000UL << mm::page_shift_, 111);
         pm.insert(0x1001UL << mm::page_shift_, 222);
         uint64_t neighbor = 0;
-        bool found = pm.find_left_neighborhood(0x1001UL << mm::page_shift_, neighbor);
+        bool found = pm.find_left_neighborhood(0x1001UL << mm::page_shift_, &neighbor);
         if (!found || neighbor != 111ULL) {
             std::cerr << "FindLeftNeighborhood test failed" << std::endl;
             return 1;
@@ -33,7 +33,7 @@ int main() {
         pm.insert(0x1000ULL << mm::page_shift_, 333);
         pm.insert(0x2001UL << mm::page_shift_, 444);
         uint64_t neighbor = 0;
-        bool found = pm.find_right_neighborhood(0x2000UL << mm::page_shift_, neighbor);
+        bool found = pm.find_right_neighborhood(0x2000UL << mm::page_shift_, &neighbor);
         if (!found || neighbor != 444ULL) {
             std::cerr << "FindRightNeighborhood test failed" << std::endl;
             return 1;
