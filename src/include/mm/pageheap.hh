@@ -33,7 +33,7 @@ public:
 
     // Allocate a small slab with slab_nums slabs, each slab has num_pages pages.
     // Return slab array of the small slabs.
-    Slab *batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages);
+    void batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages, uint32_t *got, Slab **slabs);
     void release_slab(Slab *slab);
 
     // Check the integrity of the pagemap.

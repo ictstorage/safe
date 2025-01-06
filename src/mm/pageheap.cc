@@ -33,8 +33,39 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     }
 
     free_pages_ -= num_pages;
+    slab->set_stat(SlabStatus::THREAD_LOCAL);
     pthread_spin_unlock(&pageheap_lock);
     return slab;
+}
+
+void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages, uint32_t *got, Slab **slabs) {
+    pthread_spin_lock(&pageheap_lock);
+    auto slab_got = 0;
+    while (slab_got < slab_nums) {
+        Slab *slab = find_free_small_slab(num_pages);
+        if (slab == nullptr) {
+            slab = allocate_large_slab(num_pages);
+            if (slab == nullptr) {
+                common::error("Failed to allocate large slab with %d pages", num_pages);
+                pthread_spin_unlock(&pageheap_lock);
+                return;
+            }
+        }
+
+        if (slab->get_num_pages() < num_pages) {
+            common::error("Allocate large slab failed: requested %d pages, got %d pages", num_pages, slab->get_num_pages());
+        } else if (slab->get_num_pages() > num_pages) {
+            auto num_can_split = slab->get_num_pages() / num_pages;
+            split_slab(&slab, num_pages, &slabs[slab_got], num_can_split);
+            free_pages_ -= num_pages;
+            slab_got += num_can_split;
+            *got = slab_got;
+            for (uint32_t i = 0; i < num_can_split; i++) {
+                slabs[slab_got - num_can_split + i]->set_stat(SlabStatus::THREAD_LOCAL);
+            }
+        }
+    }
+    pthread_spin_unlock(&pageheap_lock);
 }
 
 Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
@@ -193,6 +224,7 @@ Slab *PageHeap::try_merge_right_slab(Slab *slab) {
 
 void PageHeap::release_slab(Slab *slab) {
     pthread_spin_lock(&pageheap_lock);
+    slab->set_stat(SlabStatus::FREE);
     free_pages_ += slab->get_num_pages();
     auto merged_slab = merge_adjacent_slabs(slab);
     if (merged_slab->get_num_pages() > max_small_slab_pages_) {

@@ -3,7 +3,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "common/bitmap.hh"
+#include "common/debug_assert.hh"
 #include "common/macros.hh"
+#include "mm/mm.hh"
+#include "mm/sizemap.hh"
 
 namespace mm {
 
@@ -18,7 +22,11 @@ public:
     Slab(void *addr, size_t size) : start_addr(addr), num_pages(size) {
         stat = SlabStatus::FREE;
     }
-    ~Slab() {}
+    ~Slab() {
+        if (bitmap != nullptr) {
+            delete bitmap;
+        }
+    }
     DISALLOW_COPY_AND_MOVE(Slab);
 
     SlabStatus get_stat() const {
@@ -34,10 +42,38 @@ public:
         return start_addr;
     }
 
+    void set_stat(SlabStatus s) {
+        DEBUG_ASSERT(stat != s, "Slab status is already set");
+        stat = s;
+        if (s == SlabStatus::FREE) {
+            if (bitmap != nullptr) {
+                delete bitmap;
+            }
+            bitmap = nullptr;
+        }
+    }
+
+    void set_size_class(uint32_t size_class) {
+        size_class_ = size_class;
+        if (bitmap != nullptr) {
+            delete bitmap;
+        }
+        bitmap = new common::BitMap(num_pages * page_size_ / size_map.class_to_size(size_class));
+    }
+
+    void mark_slot(uint32_t slot_idx) {
+        bitmap->set(slot_idx);
+    }
+
+    void clear_slot(uint32_t slot_idx) {
+        bitmap->clear(slot_idx);
+    }
 private:
     void *start_addr;
     uint32_t num_pages;
     SlabStatus stat;
+    uint32_t size_class_;
+    common::BitMap *bitmap;
 };
 
 class SlabComparatorWithSize {

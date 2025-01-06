@@ -64,18 +64,21 @@ public:
     };
     ~SizeMap() {};
 
-    int get_size_class_num() {
+    int get_size_class_num() const {
         return size_class_num_;
     };
-    int get_size_class(uint32_t size) {
+    int get_size_class(uint32_t size) const {
         return size_to_size_class_[(size + 7) / 8];
     };
 
-    int class_to_size(int size_class) {
+    int class_to_size(int size_class) const {
         return size_class_to_size_[size_class];
     };
 
-    int class_to_pages(int size_class) {
+    int get_object_num_per_slab(int size_class) const {
+        return size_class_to_pages_[size_class] * mm::page_size_ / size_class_to_size_[size_class];
+    };
+    int class_to_pages(int size_class) const {
         return size_class_to_pages_[size_class];
     };
 
@@ -88,6 +91,8 @@ private:
     std::vector<int> size_class_to_pages_;
 
 };
+
+extern const SizeMap size_map;
 
 } // namespace mm
 

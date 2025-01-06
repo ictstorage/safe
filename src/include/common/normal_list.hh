@@ -5,12 +5,20 @@ namespace common {
 
 template <typename T>
 class LinkedListNode {
-public:
+private:
     T data;
-    LinkedListNode<T>* next;
-    LinkedListNode<T>* prev;
-
+    LinkedListNode<T> *next;
+    LinkedListNode<T> *prev;
+public:
     LinkedListNode(T value) : data(value), next(nullptr), prev(nullptr) {}
+
+    T get_data() {
+        return data;
+    }
+
+    LinkedListNode<T> *get_next() {
+        return next;
+    }
 };
 
 template <typename T>
@@ -34,6 +42,10 @@ public:
 
     bool empty() {
         return head == nullptr;
+    }
+
+    LinkedListNode<T>* get_head() {
+        return head;
     }
 
     T pop_front() {
