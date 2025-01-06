@@ -28,6 +28,18 @@ static inline void error(const char* format, ...) {
     std::cout << "[Error]: " << buffer << std::endl;
 }
 
+static inline void info(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+
+    char buffer[1024];
+    vsnprintf(buffer, sizeof(buffer), format, args);
+
+    va_end(args);
+
+    std::cout << "[Info]: " << buffer << std::endl;
+}
+
 static inline void debug(const char* format, ...) {
 #ifdef DEBUG_LOG
 #if DEBUG_LOG == DEBUG_LOG_ON
