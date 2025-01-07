@@ -22,11 +22,19 @@ namespace common {
             } \
         } while (false)
 
+    #define DEBUG_PANIC(message) \
+        do { \
+            std::cerr << "Panic in " << __FILE__ << " line " << __LINE__ << ": " << message << std::endl; \
+            std::abort(); \
+        } while (false)
+
 #else
     #define DEBUG_ASSERT(condition, message) ((void)0)
+    #define DEBUG_PANIC(message) ((void)0)
 #endif
 #else
     #define DEBUG_ASSERT(condition, message) ((void)0)
+    #define DEBUG_PANIC(message) ((void)0)
 #endif
 
 } // namespace common

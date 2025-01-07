@@ -1,6 +1,7 @@
 #ifndef PAGEMAP_HH
 #define PAGEMAP_HH
 
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm.hh"
 #include <cstdint>
@@ -75,24 +76,31 @@ public:
     // Find the neighborhood key in the PageMap
     bool find_left_neighborhood(uint64_t key, uint64_t *neighborhood) const {
         key = key >> mm::page_shift_;
-        int first_level_index = static_cast<int>((key >> second_level_bit) & first_level_mask);
-        int second_level_index = static_cast<int>(key & second_level_mask);
+        uint32_t first_level_index = (key >> second_level_bit) & first_level_mask;
+        uint32_t second_level_index = key & second_level_mask;
+        uint32_t first_level_it = first_level_index;
+        uint32_t second_level_it = 0;
 
         if (radix_tree_[first_level_index] == nullptr) {
             return false;
         }
 
-        second_level_index --;
-        for (uint32_t i = first_level_index; i >= 0; i --) {
+        if (second_level_index == 0) {
+            first_level_it --;
+            second_level_it = second_level_size - 1;
+        } else {
+            second_level_it = second_level_index - 1;
+        }
+        for (int i = static_cast<int>(first_level_it); i >= 0; i --) {
             if (radix_tree_[i] != nullptr) {
-                for (uint32_t j = second_level_index; j >= 0; j --) {
+                for (int j = static_cast<int>(second_level_it); j >= 0; j --) {
                     if (radix_tree_[i][j] != 0) {
                         *neighborhood = radix_tree_[i][j];
                         return true;
                     }
                 }
             }
-            second_level_index = second_level_size - 1;
+            second_level_it = second_level_size - 1;
         }
 
         return false;
@@ -100,8 +108,8 @@ public:
 
     bool find_right_neighborhood(uint64_t key, uint64_t *neighborhood) const {
         key = key >> mm::page_shift_;
-        int first_level_index = static_cast<int>((key >> second_level_bit) & first_level_mask);
-        int second_level_index = static_cast<int>(key & second_level_mask);
+        uint32_t first_level_index = (key >> second_level_bit) & first_level_mask;
+        uint32_t second_level_index = key & second_level_mask;
 
         if (radix_tree_[first_level_index] == nullptr) {
             return false;

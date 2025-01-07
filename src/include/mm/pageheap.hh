@@ -4,6 +4,8 @@
 #include <pthread.h>
 #include <set>
 #include <cstdint>
+#include <sys/types.h>
+#include <unordered_map>
 #include <vector>
 #include "common/normal_list.hh"
 #include "mm/pagemap.hh"
@@ -20,6 +22,7 @@ public:
         free_pages_(0), pagemap(first_level_bit, second_level_bit), free_small_slab_lists(max_small_slab_pages_)
         {
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
+            mmapped_area_ = new std::unordered_map<uint64_t, uint64_t>();
         }
     ~PageHeap() {
         pthread_spin_destroy(&pageheap_lock);
@@ -54,9 +57,13 @@ private:
     // Same as TCMalloc, PageHeap uses a global spinlock to protect the data structures
     pthread_spinlock_t pageheap_lock;
 
+    // Defined in Carbink Paper.
     const uint32_t first_level_bit = 20;
     const uint32_t second_level_bit = 15;
     PageMap pagemap; // read without lock, write requires lock
+
+    // Record the mmaped area.
+    std::unordered_map<uint64_t, uint64_t>* mmapped_area_;
 
     // Allocate_large_slab not smaller than num_pages from large_slab_set
     // If no available slab, then request system

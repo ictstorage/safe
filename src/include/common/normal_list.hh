@@ -3,12 +3,17 @@
 
 namespace common {
 
+template <typename T> class LinkedList; // forward declaration
+
 template <typename T>
 class LinkedListNode {
+    friend class LinkedList<T>;
+
 private:
     T data;
     LinkedListNode<T> *next;
     LinkedListNode<T> *prev;
+
 public:
     LinkedListNode(T value) : data(value), next(nullptr), prev(nullptr) {}
 
@@ -32,9 +37,8 @@ public:
 
     ~LinkedList() {
         LinkedListNode<T>* current = head;
-        LinkedListNode<T>* nextNode;
-        while (current != nullptr) {
-            nextNode = current->next;
+        while (current) {
+            LinkedListNode<T>* nextNode = current->next;
             delete current;
             current = nextNode;
         }
@@ -49,14 +53,11 @@ public:
     }
 
     T pop_front() {
-        if (head == nullptr) {
-            return T();
-        }
-
+        if (!head) return T();
         LinkedListNode<T>* node = head;
         T value = node->data;
         head = head->next;
-        if (head != nullptr) {
+        if (head) {
             head->prev = nullptr;
         } else {
             tail = nullptr;
@@ -68,7 +69,7 @@ public:
     void insert_head(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->next = head;
-        if (head != nullptr) {
+        if (head) {
             head->prev = newNode;
         } else {
             tail = newNode;
@@ -79,7 +80,7 @@ public:
     void push_back(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->prev = tail;
-        if (tail != nullptr) {
+        if (tail) {
             tail->next = newNode;
         } else {
             head = newNode;
@@ -89,34 +90,27 @@ public:
 
     void remove(T value) {
         LinkedListNode<T>* current = head;
-
-        while (current != nullptr && current->data != value) {
+        while (current && current->data != value) {
             current = current->next;
         }
-
-        if (current == nullptr) return;
-
-        if (current->prev != nullptr) {
+        if (!current) return;
+        if (current->prev) {
             current->prev->next = current->next;
         } else {
             head = current->next;
         }
-
-        if (current->next != nullptr) {
+        if (current->next) {
             current->next->prev = current->prev;
         } else {
             tail = current->prev;
         }
-
         delete current;
     }
 
     bool search(T value) {
         LinkedListNode<T>* current = head;
-        while (current != nullptr) {
-            if (current->data == value) {
-                return true;
-            }
+        while (current) {
+            if (current->data == value) return true;
             current = current->next;
         }
         return false;

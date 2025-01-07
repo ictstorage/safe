@@ -21,6 +21,7 @@ class Slab {
 public:
     Slab(void *addr, size_t size) : start_addr(addr), num_pages(size) {
         stat = SlabStatus::FREE;
+        bitmap = nullptr;
     }
     ~Slab() {
         if (bitmap != nullptr) {
