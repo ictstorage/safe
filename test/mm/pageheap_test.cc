@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
+#include <chrono>
 #include <ctime>
 #include <iostream>
 #include <vector>
@@ -33,7 +34,10 @@ bool test_allocate_large_slabs() {
 bool test_allocate_and_free_slabs_randomly() {
     srand(time(nullptr));
     std::vector<mm::Slab*> slab_arr;
+    // Record time for each operation
+    std::vector<uint64_t> time_arr;
     for (uint32_t i = 0; i < 10000; i++) {
+        auto start = std::chrono::high_resolution_clock::now();
         uint32_t num_pages = 128 + uint32_t(rand() % 256);
         uint32_t slab_nums = 1 + uint32_t(rand() % 50);
         uint32_t got = 0;
@@ -42,6 +46,9 @@ bool test_allocate_and_free_slabs_randomly() {
         if (got != slab_nums) {
             return false;
         }
+        auto end = std::chrono::high_resolution_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start);
+        time_arr.push_back(duration.count());
         for (uint32_t j = 0; j < slab_nums; j++) {
             if (slabs[j]->get_num_pages() != num_pages) {
                 common::error("allocate_and_free_slabs_randomly: num_pages mismatch, expected %u, got %u", num_pages, slabs[j]->get_num_pages());
@@ -63,6 +70,12 @@ bool test_allocate_and_free_slabs_randomly() {
             return false;
         }
     }
+    uint64_t total_time = 0;
+    for (uint64_t t : time_arr) {
+        // convert ns to us
+        total_time += t / 1000;
+    }
+    std::cout << "Average time for each operation: " << (double)total_time / time_arr.size() << " us" << std::endl;
     return true;
 }
 

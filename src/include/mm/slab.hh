@@ -43,6 +43,9 @@ public:
         return start_addr;
     }
 
+    // Status transition from FREE to LOCAL
+    // and LOCAL to FREE must under pageheap lock
+    // THREAD_LOCAL to CENTRAL_CACHE not need lock
     void set_stat(SlabStatus s) {
         DEBUG_ASSERT(stat != s, "Slab status is already set");
         stat = s;
@@ -72,7 +75,7 @@ public:
 private:
     void *start_addr;
     uint32_t num_pages;
-    SlabStatus stat;
+    volatile SlabStatus stat;
     uint32_t size_class_;
     common::BitMap *bitmap;
 };
