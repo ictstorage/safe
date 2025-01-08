@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <pthread.h>
 #include "common/bitmap.hh"
 #include "common/debug_assert.hh"
 #include "common/macros.hh"
@@ -22,11 +23,13 @@ public:
     Slab(void *addr, size_t size) : start_addr(addr), num_pages(size) {
         stat = SlabStatus::FREE;
         bitmap = nullptr;
+        pthread_spin_init(&bitmap_lock_, PTHREAD_PROCESS_PRIVATE);
     }
     ~Slab() {
         if (bitmap != nullptr) {
             delete bitmap;
         }
+        pthread_spin_destroy(&bitmap_lock_);
     }
     DISALLOW_COPY_AND_MOVE(Slab);
 
@@ -58,6 +61,7 @@ public:
     }
 
     void set_size_class(uint32_t size_class) {
+        DEBUG_ASSERT(num_pages <= size_map.class_to_pages(size_map.get_size_class_num() - 1), "Slab should contain mid object");
         size_class_ = size_class;
         if (bitmap != nullptr) {
             delete bitmap;
@@ -65,18 +69,34 @@ public:
         bitmap = new common::BitMap(num_pages * page_size_ / size_map.class_to_size(size_class));
     }
 
+    uint32_t get_size_class() const {
+        return size_class_;
+    }
+
     void mark_slot(uint32_t slot_idx) {
+        pthread_spin_lock(&bitmap_lock_);
         bitmap->set(slot_idx);
+        pthread_spin_unlock(&bitmap_lock_);
     }
 
     void clear_slot(uint32_t slot_idx) {
+        pthread_spin_lock(&bitmap_lock_);
         bitmap->clear(slot_idx);
+        pthread_spin_unlock(&bitmap_lock_);
+    }
+
+    bool test_slot(uint32_t slot_idx) {
+        pthread_spin_lock(&bitmap_lock_);
+        bool ret = bitmap->test(slot_idx);
+        pthread_spin_unlock(&bitmap_lock_);
+        return ret;
     }
 private:
     void *start_addr;
     uint32_t num_pages;
     volatile SlabStatus stat;
     uint32_t size_class_;
+    pthread_spinlock_t bitmap_lock_;
     common::BitMap *bitmap;
 };
 

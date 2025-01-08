@@ -66,6 +66,20 @@ public:
         return value;
     }
 
+    T pop_back() {
+        if (!tail) return T();
+        LinkedListNode<T>* node = tail;
+        T value = node->data;
+        tail = tail->prev;
+        if (tail) {
+            tail->next = nullptr;
+        } else {
+            head = nullptr;
+        }
+        delete node;
+        return value;
+    }
+
     void insert_head(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->next = head;

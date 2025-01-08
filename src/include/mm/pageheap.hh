@@ -26,6 +26,7 @@ public:
         }
     ~PageHeap() {
         pthread_spin_destroy(&pageheap_lock);
+        delete mmapped_area_;
     }
     DISALLOW_COPY_AND_MOVE(PageHeap);
 

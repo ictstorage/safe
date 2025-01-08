@@ -41,13 +41,13 @@ public:
 
 private:
     struct LastPosition {
-        common::LinkedListNode<mm::Slab*> *last_slab = nullptr; // last slab used for allocation
+        common::LinkedListNode<Slab*> *last_slab = nullptr; // last slab used for allocation
         uint32_t slot_idx = 0xFFFFFFFF; // last slot index used for allocation
     };
 
     // small slab lists
     const uint32_t size_class_num_;
-    std::vector<common::LinkedList<mm::Slab*>> ordered_slab_lists_;
+    std::vector<common::LinkedList<Slab*>> ordered_slab_lists_;
     std::vector<uint32_t> slab_nums_;
     std::vector<uint32_t> batch_size_;
     std::vector<LastPosition> last_positions_;

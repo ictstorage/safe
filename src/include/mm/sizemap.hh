@@ -10,6 +10,12 @@ namespace mm {
 // This size includes the size of the object meta data
 // Need to add sizeof(ObjectMeta) to the size of the object
 // to get the actual size of the object
+
+// Small Object: 16B - 256KB
+// Mid Object: 256KB - 1MB
+// For small object, the slab may contain multiple objects.
+// For mid object, the slab contains only one object.
+// We don't support large object allocation for now.
 class SizeMap {
 public:
     SizeMap() {
@@ -82,8 +88,13 @@ public:
         return size_class_to_pages_[size_class];
     };
 
+    int get_max_mid_object_size() const {
+        return max_mid_object_size_;
+    };
+
 private:
     static const int max_small_object_size_ = 256 * KiB;
+    static const int max_mid_object_size_ = 1 * MiB;
     int size_class_num_ = 0;
     // Every 8 bytes
     char size_to_size_class_[max_small_object_size_ / 8];
