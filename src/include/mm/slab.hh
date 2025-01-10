@@ -1,13 +1,14 @@
 #ifndef SLAB_HH
 #define SLAB_HH
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <pthread.h>
 #include "common/bitmap.hh"
 #include "common/debug_assert.hh"
 #include "common/macros.hh"
-#include "mm/mm.hh"
+#include "mm/config.hh"
 #include "mm/sizemap.hh"
 
 namespace mm {
@@ -15,7 +16,8 @@ namespace mm {
 enum SlabStatus {
     FREE,
     THREAD_LOCAL,
-    CENTRAL_CACHE
+    HOT,
+    COLD
 };
 
 class Slab {
@@ -91,13 +93,30 @@ public:
         pthread_spin_unlock(&bitmap_lock_);
         return ret;
     }
+
+    std::chrono::system_clock::time_point get_last_filtered_time() {
+        return last_filtered_time;
+    }
+
+    void set_last_filtered_time(std::chrono::system_clock::time_point t) {
+        last_filtered_time = t;
+    }
+
+    void set_slab_unfiltered() {
+        last_filtered_time = std::chrono::system_clock::time_point::min();
+    }
+
 private:
     void *start_addr;
     uint32_t num_pages;
     volatile SlabStatus stat;
     uint32_t size_class_;
     pthread_spinlock_t bitmap_lock_;
+    // Bitmap for tracking free slots
+    // 0 means free, 1 means occupied
     common::BitMap *bitmap;
+    // Set a timepoint default as begin time
+    std::chrono::system_clock::time_point last_filtered_time;
 };
 
 class SlabComparatorWithSize {

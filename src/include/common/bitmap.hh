@@ -26,7 +26,7 @@ public:
         bitmap_[index / 64] &= ~(1 << (index % 64));
     }
 
-    bool get(uint32_t index) {
+    bool test(uint32_t index) {
         return bitmap_[index / 64] & (1 << (index % 64));
     }
 

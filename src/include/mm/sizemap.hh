@@ -1,7 +1,7 @@
 #ifndef SIZEMAP_HH
 #define SIZEMAP_HH
 
-#include "mm/mm.hh"
+#include "mm/config.hh"
 #include <cstdint>
 #include <vector>
 

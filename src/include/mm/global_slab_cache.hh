@@ -4,7 +4,7 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "common/macros.hh"
-#include "mm/mm.hh"
+#include "mm/config.hh"
 #include "mm/sizemap.hh"
 #include "vector"
 #include "common/normal_list.hh"
@@ -17,6 +17,7 @@ namespace mm {
 
 class GlobalSlabCache {
     friend class Filtering;
+    friend class Evicting;
 public:
     GlobalSlabCache() {
         // Initialize small object slab lists
@@ -56,6 +57,7 @@ public:
     void push_back_slabs(common::LinkedList<mm::Slab *> &slabs) {
         for (auto it = slabs.get_head(); it->get_next() != nullptr; it = it->get_next()) {
             auto slab = it->get_data();
+            slab->set_slab_unfiltered();
             if (slab->get_num_pages() <= size_map.class_to_pages(size_map.get_size_class_num() - 1)) {
                 // Small object slab
                 auto size_class = slab->get_size_class();
@@ -76,7 +78,7 @@ public:
     }
 
     // Insert a slab to the global slab list head.
-    void insert_small_object_slab(uint32_t size_class, Slab *slab) {
+    void insert_head_small_object_slab(uint32_t size_class, Slab *slab) {
         pthread_spin_lock(&small_object_slab_locks_[size_class]);
         small_object_slab_lists_[size_class].insert_head(slab);
         pthread_spin_unlock(&small_object_slab_locks_[size_class]);

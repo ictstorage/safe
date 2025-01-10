@@ -3,7 +3,7 @@
 
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
-#include "mm.hh"
+#include "mm/config.hh"
 #include <cstdint>
 #include <cstring>
 

@@ -1,12 +1,13 @@
-#pragma once
+#ifndef MM_FILTERING_HH
+#define MM_FILTERING_HH
 
-#include "common/normal_list.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/slab.hh"
 #include <cstdint>
 #include <vector>
+#include "mm/mm.hh"
+
 namespace mm {
-class Filtering;
 
 class Filtering {
 public:
@@ -14,6 +15,15 @@ public:
         interval_us_ = interval_us;
         hot_buffer_.resize(size_map.get_size_class_num());
         cold_buffer_.resize(size_map.get_size_class_num());
+        hot_buffer_next_pos_.resize(size_map.get_size_class_num());
+        cold_buffer_next_pos_.resize(size_map.get_size_class_num());
+
+        for (int i = 0; i < size_map.get_size_class_num(); i++) {
+            hot_buffer_[i] = l_pageheap->allocate_slab(size_map.class_to_pages(i));
+            cold_buffer_[i] = l_pageheap->allocate_slab(size_map.class_to_pages(i));
+            hot_buffer_next_pos_[i] = 0;
+            cold_buffer_next_pos_[i] = 0;
+        }
     }
     Filtering() = delete;
     DISALLOW_COPY_AND_MOVE(Filtering);
@@ -24,11 +34,17 @@ public:
 
 private:
     // Thread local buffer for filtering threads
-    std::vector<common::LinkedList<Slab *>> hot_buffer_;
-    std::vector<common::LinkedList<Slab *>> cold_buffer_;
+    std::vector<Slab *> hot_buffer_;
+    std::vector<Slab *> cold_buffer_;
+    std::vector<uint32_t>hot_buffer_next_pos_;
+    std::vector<uint32_t>cold_buffer_next_pos_;
 
     // 10ms interval
     uint32_t interval_us_;
+
+    void filtering_one_size_class(int size_class);
 };
 
 } // namespace mm
+
+#endif // MM_FILTERING_HH
