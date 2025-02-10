@@ -9,10 +9,12 @@ public:
     ObjectMeta() = default;
     ~ObjectMeta() = default;
 
-    void doSomething();
+    uint64_t get_reverse_pointer() const {
+        return reverse_pointer;
+    }
 
 private:
-    uint64_t data_;
+    uint64_t reverse_pointer;
 };
 
 } // namespace mm
