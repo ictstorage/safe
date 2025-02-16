@@ -22,8 +22,8 @@ int main() {
         void* obj1 = nullptr;
         int failed = 0;
         for (int i = 0; i < 100; i++) {
-            obj0 = mm::l_thread_slab_cache->allocate_object_locally(0);
-            obj1 = mm::l_thread_slab_cache->allocate_object_locally(1);
+            obj0 = mm::l_thread_slab_cache->allocate_object(0);
+            obj1 = mm::l_thread_slab_cache->allocate_object(1);
             if (obj0 == nullptr || obj1 == nullptr) {
                 failed = 1;
                 break;
@@ -31,9 +31,9 @@ int main() {
         }
 
         if (failed) {
-            common::info("Test 1: Allocate object from thread slab cache only failed");
+            common::info("Test 1: Allocate object from thread slab cache only FAILED");
         } else {
-            common::info("Test 1: Allocate object from thread slab cache only passed");
+            common::info("Test 1: Allocate object from thread slab cache only PASSED");
         }
 
     }

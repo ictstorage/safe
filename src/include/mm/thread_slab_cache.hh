@@ -55,10 +55,6 @@ public:
     ~ThreadSlabCache() {}; // Not implemented yet
     DISALLOW_COPY_AND_MOVE(ThreadSlabCache);
 
-
-    // Allocate object from thread slab cache only
-    void *allocate_object_locally(uint32_t size_class);
-
     void *allocate_object(uint32_t size_class);
     void deallocate_object(uint32_t size_class, void *ptr);
 
@@ -78,6 +74,9 @@ private:
     // const uint64_t max_slab_num_per_size_class_;
     uint32_t slow_start(uint32_t size_class);
     PageHeap *pageheap_;
+
+    // Allocate object from thread slab cache only
+    void *allocate_object_locally(uint32_t size_class);
 };
 
 } // namespace mm
