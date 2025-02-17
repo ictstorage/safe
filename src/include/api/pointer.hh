@@ -41,8 +41,8 @@ public:
     constexpr static uint64_t address_mask = ((1ULL << 48) - 1);
     constexpr static uint64_t hotness_shift = 48;
 
-    inline char get_hotness_byte() {
-        return (pointer_ >> hotness_shift) & 0xFF;
+    inline char get_hotness_byte(uint64_t p) {
+        return (p >> hotness_shift) & 0xFF;
     }
 
 private:

@@ -12,8 +12,6 @@ int main() {
 
     DEBUG_ASSERT(mm::l_thread_slab_cache == nullptr, "Thread slab cache should be nullptr");
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
-    mm::l_thread_slab_cache->allocate_object(0);
-    mm::l_thread_slab_cache->allocate_object(1);
 
     // Test 1: Allocate object from thread slab cache only
     {

@@ -1,14 +1,18 @@
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "mm/sizemap.hh"
+#include <chrono>
 #include <cstdint>
+#include <ctime>
+#include "mm/mm.hh"
 
 namespace safe {
 
 RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     // Reserve 48 bit of address space for object address
     uint64_t _addr = reinterpret_cast<uint64_t>(object_addr) & address_mask;
-    pointer_ = _addr | present_mask;
+    pointer_.store(_addr | present_mask);
 
     DEBUG_ASSERT(~(pointer_ & access_mask), "Access bit should not be set");
     DEBUG_ASSERT(pointer_ & present_mask, "Present bit should be set");
@@ -21,44 +25,108 @@ RemotablePointer::~RemotablePointer() {
     // Do nothing
 }
 
+bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_t timeout) {
+    auto end = std::chrono::high_resolution_clock::now();
+    // get elapsed time in us
+    auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+    if (elapsed_us.count() > timeout) {
+        common::error("Dereference timeout %d us", elapsed_us.count());
+        return true;
+    }
+    return false;
+}
+
 void* RemotablePointer::dereference() {
-    auto c = 0;
-    while (c < 100) {
-        c++;
+    uint32_t timeout = 100; // 100 us
+    // start time us
+    auto start = std::chrono::high_resolution_clock::now();
+    while (true) {
         // Load Pointer
         uint64_t _rp = pointer_.load();
         // Check if M or E bit is set
         if (_rp & moving_mask || _rp & evicting_mask) {
             // If not small object, wait the object to be moved
             if (size_class_ >= mm::size_map.get_size_class_num()) {
+                if (check_timeout(start, timeout)) {
+                    DEBUG_PANIC("Dereference timeout");
+                    return nullptr;
+                }
                 continue;
             }
             // Allocate a new object in threadlocal cache and copy data to it
-            // Set new pointer if success
-            // Set new pointer if failed, continue
-            // If no avaliable space in threadlocal cache, wait the object to be moved
-            continue;
+            auto new_obj = mm::l_thread_slab_cache->allocate_object_from_local(size_class_);
+            if (new_obj == nullptr) {
+                // If no avaliable space in threadlocal cache, wait the object to be moved
+                if (check_timeout(start, timeout)) {
+                    DEBUG_PANIC("Dereference timeout");
+                    return nullptr;
+                }
+                continue;
+            } else {
+                // Copy data to new object
+                // TODO: Add address prefix
+                memcpy(new_obj, reinterpret_cast<void*>(_rp & address_mask), mm::size_map.class_to_size(size_class_));
+                // Set new pointer
+                auto new_addr = reinterpret_cast<uint64_t>(new_obj) | (_rp & ~address_mask);
+                auto cur_hot_byte = get_hotness_byte(_rp);
+                uint64_t h_byte = (cur_hot_byte + 1) & 0xFF;
+                auto res = cas_pointer(_rp, new_addr | (h_byte << hotness_shift) | access_mask | present_mask);
+                if (!res) {
+                    // If failed, continue and try again
+                    mm::l_thread_slab_cache->deallocate_object(size_class_, new_obj);
+                    common::info("snapshot failed");
+                    if (check_timeout(start, timeout)) {
+                        DEBUG_PANIC("Dereference timeout");
+                        return nullptr;
+                    }
+                    continue;
+                } else {
+                    // Success
+                    return new_obj;
+                }
+            }
         }
 
         // Set A bit and H byte
-        auto cur_hot_byte = get_hotness_byte();
+        auto cur_hot_byte = get_hotness_byte(_rp);
         uint64_t h_byte = (cur_hot_byte + 1) & 0xFF;
         auto res = cas_pointer(_rp, _rp | access_mask | (h_byte << hotness_shift));
-        if (res == _rp) {
+        if (res) {
             // Success
+            // ========================== Dereference Time ===============================
+            // auto cur_time = std::chrono::high_resolution_clock::now();
+            // // get elapsed time in ns
+            // auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(cur_time - start);
+            // static uint64_t total_time = 0;
+            // static uint64_t total_count = 0;
+            // static uint64_t max = 0;
+            // if (elapsed_ns.count() > max) {
+            //     max = elapsed_ns.count();
+            //     common::info("Max dereference time %d ns", max);
+            // }
+            // total_count++;
+            // total_time += elapsed_ns.count();
+            // if (total_count % 10000 == 0) {
+            //     common::info("Average dereference time %d ns", total_time / total_count);
+            // }
+            // ========================== Dereference Time ===============================
+
+            // TODO: Add address prefix
             return reinterpret_cast<void*>(_rp & address_mask);
         }
         // If failed, continue and try again
+        if (check_timeout(start, timeout)) {
+            DEBUG_PANIC("Dereference timeout");
+            return nullptr;
+        }
     }
-
-    DEBUG_PANIC("Dereference failed 10 times");
 }
 
 void RemotablePointer::cancel_dereference() {
     // Clear A bit
     uint64_t _rp = pointer_.load();
     auto res = cas_pointer(_rp, _rp & ~access_mask);
-    if (res != _rp) {
+    if (!res) {
         DEBUG_PANIC("Cancel dereference failed");
     }
 
