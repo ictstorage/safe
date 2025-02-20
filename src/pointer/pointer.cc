@@ -1,9 +1,10 @@
-#include "api/pointer.hh"
+#include "pointer/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/sizemap.hh"
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <ctime>
 #include "mm/mm.hh"
 
@@ -28,7 +29,7 @@ RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
 }
 
 RemotablePointer::~RemotablePointer() {
-    // Do nothing
+    free();
 }
 
 bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_t timeout) {
@@ -137,5 +138,31 @@ void RemotablePointer::cancel_dereference() {
 
 }
 
+void RemotablePointer::free() {
+    auto start = std::chrono::high_resolution_clock::now();
+    while (true) {
+        auto cur_time = std::chrono::high_resolution_clock::now();
+        // get elapsed time in us
+        auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(cur_time - start);
+        if (elapsed_us.count() > 100) {
+            DEBUG_PANIC("Free timeout");
+            return;
+        }
+        uint64_t _rp = pointer_.load();
+        // If M or E bit is set, wait
+        if (_rp & moving_mask || _rp & evicting_mask) {
+            continue;
+        }
+
+        DEBUG_ASSERT((_rp & access_mask) == 0, "Access bit should not be set");
+
+        // Set P bit to 0 and address to FFFF...
+        auto res = cas_pointer(_rp, address_mask);
+        if (res) {
+            // Success
+            return;
+        }
+    }
+}
 
 } // namespace safe

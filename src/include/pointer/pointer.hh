@@ -18,7 +18,6 @@ public:
 
     void* dereference();
     void cancel_dereference();
-    void free();
     inline uint64_t load_pointer() {
         return pointer_.load();
     }
@@ -51,6 +50,8 @@ private:
     std::atomic<uint64_t> pointer_;
     // Should get from slab metadata, store in here for simplicity.
     uint32_t size_class_;
+    // Free object by deconstructing RemotablePointer.
+    void free();
 
 };
 
