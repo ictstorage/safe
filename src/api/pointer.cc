@@ -9,8 +9,14 @@
 
 namespace safe {
 
+uint64_t RemotablePointer::address_prefix = 0;
+
 RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     // Reserve 48 bit of address space for object address
+    if (address_prefix == 0) {
+        address_prefix = reinterpret_cast<uint64_t>(object_addr) & ~address_mask;
+    }
+    DEBUG_ASSERT(address_prefix == (reinterpret_cast<uint64_t>(object_addr) & ~address_mask), "Address prefix inconsistent");
     uint64_t _addr = reinterpret_cast<uint64_t>(object_addr) & address_mask;
     pointer_.store(_addr | present_mask);
 
@@ -63,9 +69,9 @@ void* RemotablePointer::dereference() {
                 }
                 continue;
             } else {
+                DEBUG_ASSERT(address_prefix == (reinterpret_cast<uint64_t>(new_obj) & (~address_mask)), "Address prefix inconsistent");
                 // Copy data to new object
-                // TODO: Add address prefix
-                memcpy(new_obj, reinterpret_cast<void*>(_rp & address_mask), mm::size_map.class_to_size(size_class_));
+                memcpy(new_obj, reinterpret_cast<void*>((_rp & address_mask) | address_prefix), mm::size_map.class_to_size(size_class_));
                 // Set new pointer
                 auto new_addr = reinterpret_cast<uint64_t>(new_obj) | (_rp & ~address_mask);
                 auto cur_hot_byte = get_hotness_byte(_rp);
@@ -111,8 +117,7 @@ void* RemotablePointer::dereference() {
             // }
             // ========================== Dereference Time ===============================
 
-            // TODO: Add address prefix
-            return reinterpret_cast<void*>(_rp & address_mask);
+            return reinterpret_cast<void*>((_rp & address_mask) | address_prefix);
         }
         // If failed, continue and try again
         if (check_timeout(start, timeout)) {

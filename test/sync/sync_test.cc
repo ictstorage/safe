@@ -2,7 +2,6 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/mm.hh"
-#include "mm/object.hh"
 #include "mm/sizemap.hh"
 #include <cstdint>
 #include <cstdio>
@@ -37,8 +36,11 @@ void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
 
         // Move object to new place
         void *new_space = new char[256];
-        // TODO: Add address prefix
-        // memcpy(new_space, reinterpret_cast<void*>(_rp & safe::RemotablePointer::address_mask), 256);
+        memcpy(new_space,
+               reinterpret_cast<void *>(
+                   (_rp & safe::RemotablePointer::address_mask) |
+                   safe::RemotablePointer::address_prefix),
+               256);
         auto _rp_new_addr = reinterpret_cast<uint64_t>(new_space) | (_rp & ~safe::RemotablePointer::address_mask);
         _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
         if (!r_p->cas_pointer(_rp_m, _rp_new_addr)) {
@@ -64,13 +66,16 @@ void user_deref_object(safe::RemotablePointer *r_p, int *ret) {
     while (true) {
         void *object = r_p->dereference();
         if (object != nullptr) {
-            auto version = reinterpret_cast<uint32_t *>(reinterpret_cast<uint64_t>(object));
-            // if (*version != last_version) {
-            //     common::error("Object version wrong, expect %d, got %d", last_version , version);
-            //     *ret = -1;
-            //     return;
-            // }
+            auto version = reinterpret_cast<uint64_t *>(object);
+            if (*version != last_version) {
+                common::error("Object version wrong, expect %d, got %d", last_version , version);
+                *ret = -1;
+                return;
+            }
 
+            if (*version % 10000 == 0) {
+                common::info("Object version %lu", *version);
+            }
             last_version = *version = *version + 1;
         } else {
             common::error("Object is nullptr");

@@ -55,7 +55,14 @@ public:
     ~ThreadSlabCache() {}; // Not implemented yet
     DISALLOW_COPY_AND_MOVE(ThreadSlabCache);
 
+
+    // Allocate object, return nullptr if not found available space.
+    // But it can be called in a loop to get the object after available slabs
+    // are reclaimed.
+    // Need a timeout if call this function in a loop.
     void *allocate_object(uint32_t size_class);
+
+    void *allocate_object_from_local(uint32_t size_class);
     void deallocate_object(uint32_t size_class, void *ptr);
 
 private:
