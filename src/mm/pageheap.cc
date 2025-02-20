@@ -23,14 +23,14 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     if (slab == nullptr) {
         slab = allocate_large_slab(num_pages);
         if (slab == nullptr) {
-            common::error("Failed to allocate large slab with %d pages", num_pages);
+            common::trace("Failed to allocate large slab with %d pages", num_pages);
             pthread_spin_unlock(&pageheap_lock);
             return nullptr;
         }
     }
 
     if (slab->get_num_pages() < num_pages) {
-        common::error("Allocate large slab failed: requested %d pages, got %d pages", num_pages, slab->get_num_pages());
+        common::trace("Allocate large slab failed: requested %d pages, got %d pages", num_pages, slab->get_num_pages());
     } else if (slab->get_num_pages() > num_pages) {
         split_slab(&slab, num_pages, &slab, 1);
     }
@@ -49,14 +49,14 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
         if (slab == nullptr) {
             slab = allocate_large_slab(num_pages);
             if (slab == nullptr) {
-                common::error("Failed to allocate large slab with %d pages", num_pages);
+                common::trace("Failed to allocate large slab with %d pages", num_pages);
                 pthread_spin_unlock(&pageheap_lock);
                 return;
             }
         }
 
         if (slab->get_num_pages() < num_pages) {
-            common::error("Allocate large slab failed: requested %d pages, got %d pages", num_pages, slab->get_num_pages());
+            common::trace("Allocate large slab failed: requested %d pages, got %d pages", num_pages, slab->get_num_pages());
         } else if (slab->get_num_pages() > num_pages) {
             auto num_can_split = slab->get_num_pages() / num_pages;
             if (num_can_split > slab_nums - slab_got) {
@@ -98,7 +98,7 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     mmapped_area_->insert(std::make_pair(reinterpret_cast<uint64_t>(hugepage_addr), memory_size));
     // If mmap failed, return nullptr.
     if (hugepage_addr == MAP_FAILED) {
-        common::error("Failed to allocate hugepage with %d pages", aligned_num_pages);
+        common::trace("Failed to allocate hugepage with %d pages", aligned_num_pages);
         return nullptr;
     }
     // If mmap succeeded, return the new slab.

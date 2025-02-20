@@ -125,6 +125,7 @@ private:
     pthread_spinlock_t bitmap_lock_;
     // Bitmap for tracking free slots
     // 0 means free, 1 means occupied
+    // TODO: Using CN local reverse pointer instead of bitmap
     common::BitMap *bitmap;
     // Set a timepoint default as begin time
     std::chrono::system_clock::time_point last_filtered_time;

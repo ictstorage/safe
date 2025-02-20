@@ -36,7 +36,7 @@ public:
         for (int i = 0; i < mid_object_slabs_lists_num_; i++) {
             pthread_spin_init(&mid_object_slab_locks_[i], PTHREAD_PROCESS_PRIVATE);
         }
-        common::debug("GlobalSlabCache: size_class_num: %d, mid_object_slabs_lists_num: %d\n", size_map.get_size_class_num(), mid_object_slabs_lists_num_);
+        common::debug("GlobalSlabCache: size_class_num: %d, mid_object_slabs_lists_num: %d", size_map.get_size_class_num(), mid_object_slabs_lists_num_);
     }
 
     ~GlobalSlabCache() {

@@ -1,6 +1,7 @@
 #ifndef SIZEMAP_HH
 #define SIZEMAP_HH
 
+#include "common/debug_info.hh"
 #include "mm/config.hh"
 #include <cstdint>
 #include <vector>
@@ -67,6 +68,7 @@ public:
             }
             s_ = size_class_to_size_[i] / 8 + 1;
         }
+        common::debug("SizeMap: size_class_num: %d", size_class_num_);
     };
     ~SizeMap() {};
 

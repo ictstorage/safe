@@ -1,16 +1,15 @@
 #include "mm/thread_slab_cache.hh"
+#include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "mm/sizemap.hh"
 #include <cstdint>
 
 namespace mm {
 
 void *ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
-    // If no available slot, return nullptr
-    if (last_positions_[size_class].last_slab == nullptr
-        || (last_positions_[size_class].slot_idx == mm::size_map.get_object_num_per_slab(size_class) - 1
-            && last_positions_[size_class].last_slab->get_next() == nullptr)) {
-        return nullptr;
-    }
+    DEBUG_ASSERT(last_positions_[size_class].last_slab != nullptr, "No available slab");
+    DEBUG_ASSERT(last_positions_[size_class].slot_idx != mm::size_map.get_object_num_per_slab(size_class) - 1
+            || last_positions_[size_class].last_slab->get_next() != nullptr, "No available slot");
 
     void* ptr = nullptr;
     auto slot_idx = last_positions_[size_class].slot_idx + 1;
@@ -29,6 +28,17 @@ void *ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
     auto slab = last_positions_[size_class].last_slab->get_data();
     slab->mark_slot(last_positions_[size_class].slot_idx);
     return ptr;
+}
+
+void *ThreadSlabCache::allocate_object_from_local(uint32_t size_class) {
+    // If no available slot, return nullptr
+    if(last_positions_[size_class].last_slab == nullptr
+        || (last_positions_[size_class].slot_idx == mm::size_map.get_object_num_per_slab(size_class) - 1
+            && last_positions_[size_class].last_slab->get_next() == nullptr)) {
+        return nullptr;
+    }
+
+    return allocate_object_locally(size_class);
 }
 
 void *ThreadSlabCache::allocate_object(uint32_t size_class) {
@@ -50,17 +60,10 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
         uint32_t got = 0;
         uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class];
         Slab *slabs[slab_need];
-        // Get current time
-        auto start = std::chrono::high_resolution_clock::now();
-        while (!got) {
-            memset(slabs, 0, sizeof(Slab*) * slab_need);
-            pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
-            // if 10ms not got, PANIC
-            auto end = std::chrono::high_resolution_clock::now();
-            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-            if (duration.count() > 10) {
-                DEBUG_PANIC("Allocate object failed: no available slab");
-            }
+        memset(slabs, 0, sizeof(Slab*) * slab_need);
+        pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
+        if (got == 0) {
+            return nullptr;
         }
 
         for (uint32_t i = 0; i < got; i++) {
@@ -73,6 +76,7 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
 
     return allocate_object_locally(size_class);
 }
+
 
 void ThreadSlabCache::deallocate_object(uint32_t size_class, void *ptr) {
     return;
