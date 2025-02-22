@@ -24,6 +24,10 @@ public:
     LinkedListNode<T> *get_next() {
         return next;
     }
+
+    LinkedListNode<T> *get_prev() {
+        return prev;
+    }
 };
 
 template <typename T>

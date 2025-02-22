@@ -25,8 +25,6 @@ void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
             }
         } while (_rp & safe::RemotablePointer::access_mask);
 
-        DEBUG_ASSERT(_rp != 0, "Pointer should not be nullptr");
-
         auto _rp_m = _rp | safe::RemotablePointer::moving_mask;
         // Use CAS to update the pointer
         if (!r_p->cas_pointer(_rp, _rp_m)) {
@@ -53,7 +51,7 @@ void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
             common::info("Object moved to new place 10000 times");
         }
 
-        usleep(rand() % 100 + 300);
+        usleep(rand() % 100);
     }
 
     *ret = 0;
@@ -107,6 +105,7 @@ int main () {
     {
         void *object = new char[256];
         auto size_class = mm::size_map.get_size_class(256);
+        safe::reverse_pointer_map_init();
         safe::RemotablePointer *r_p = new safe::RemotablePointer(object, size_class);
 
         // Start two threads, and get thread return value

@@ -6,11 +6,21 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <pthread.h>
 #include "mm/mm.hh"
 
 namespace safe {
 
 uint64_t RemotablePointer::address_prefix = 0;
+pthread_spinlock_t reverse_pointer_map_lock;
+std::unordered_map<void*, safe::RemotablePointer*> reverse_pointer_map;
+
+void reverse_pointer_map_init() {
+    if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+        DEBUG_PANIC("Failed to initialize reverse pointer map lock");
+    }
+    reverse_pointer_map.clear();
+}
 
 RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     // Reserve 48 bit of address space for object address
@@ -26,6 +36,10 @@ RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     DEBUG_ASSERT(~(pointer_ & moving_mask), "Moving bit should not be set");
     DEBUG_ASSERT(~(pointer_ & evicting_mask), "Evicting bit should not be set");
     size_class_ = size_class;
+
+    pthread_spin_lock(&reverse_pointer_map_lock);
+    reverse_pointer_map[object_addr] = this;
+    pthread_spin_unlock(&reverse_pointer_map_lock);
 }
 
 RemotablePointer::~RemotablePointer() {
@@ -93,6 +107,10 @@ void* RemotablePointer::dereference() {
                     continue;
                 } else {
                     // Success
+                    pthread_spin_lock(&reverse_pointer_map_lock);
+                    reverse_pointer_map.erase(reinterpret_cast<void*>((_rp & address_mask) | address_prefix));
+                    reverse_pointer_map[new_obj] = this;
+                    pthread_spin_unlock(&reverse_pointer_map_lock);
                     return new_obj;
                 }
             }
@@ -144,6 +162,10 @@ void RemotablePointer::cancel_dereference() {
 
 void RemotablePointer::free() {
     auto start = std::chrono::high_resolution_clock::now();
+    pthread_spin_lock(&reverse_pointer_map_lock);
+    reverse_pointer_map.erase(reinterpret_cast<void*>((pointer_.load() & address_mask) | address_prefix));
+    pthread_spin_unlock(&reverse_pointer_map_lock);
+
     while (true) {
         auto cur_time = std::chrono::high_resolution_clock::now();
         // get elapsed time in us

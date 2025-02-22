@@ -8,7 +8,6 @@
 #include "common/bitmap.hh"
 #include "common/debug_assert.hh"
 #include "common/macros.hh"
-#include "mm/config.hh"
 #include "mm/sizemap.hh"
 
 namespace mm {
@@ -64,12 +63,20 @@ public:
 
     void set_size_class(uint32_t size_class) {
         DEBUG_ASSERT(num_pages <= size_map.class_to_pages(size_map.get_size_class_num() - 1), "Slab should contain mid object");
+        DEBUG_ASSERT(num_pages == size_map.class_to_pages(size_class), "Slab size is not correct");
         size_class_ = size_class;
         if (bitmap != nullptr) {
             delete bitmap;
         }
-        bitmap = new common::BitMap(num_pages * page_size_ / size_map.class_to_size(size_class));
+        object_slot_num_per_slab_ = size_map.get_object_num_per_slab(size_class);
+        bitmap = new common::BitMap(object_slot_num_per_slab_);
         is_mid_object_ = false;
+    }
+
+    void set_slab_for_mid_object() {
+        is_mid_object_ = true;
+        object_slot_num_per_slab_ = 1;
+        size_class_ = size_map.get_size_class_num();
     }
 
     uint32_t get_size_class() const {
@@ -78,10 +85,6 @@ public:
 
     bool is_mid_object() const {
         return is_mid_object_;
-    }
-
-    void set_slab_for_mid_object() {
-        is_mid_object_ = true;
     }
 
     void mark_slot(uint32_t slot_idx) {
@@ -119,16 +122,19 @@ private:
     void *start_addr;
     uint32_t num_pages;
     volatile SlabStatus stat;
+
+    //============== Members for Not Free Slab =================
     // Indicate if this slab is used for mid object
     bool is_mid_object_;
     uint32_t size_class_;
+    uint32_t object_slot_num_per_slab_= 0;
     pthread_spinlock_t bitmap_lock_;
     // Bitmap for tracking free slots
     // 0 means free, 1 means occupied
-    // TODO: Using CN local reverse pointer instead of bitmap
     common::BitMap *bitmap;
     // Set a timepoint default as begin time
     std::chrono::system_clock::time_point last_filtered_time;
+    //=========================================================
 };
 
 class SlabComparatorWithSize {

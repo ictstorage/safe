@@ -4,7 +4,9 @@
 #include "common/macros.hh"
 #include <atomic>
 #include <cstdint>
+#include <pthread.h>
 #include <sys/types.h>
+#include <unordered_map>
 
 namespace safe {
 
@@ -54,6 +56,10 @@ private:
     void free();
 
 };
+
+extern pthread_spinlock_t reverse_pointer_map_lock;
+extern std::unordered_map<void*, safe::RemotablePointer*> reverse_pointer_map;
+void reverse_pointer_map_init();
 
 } // namespace safe
 
