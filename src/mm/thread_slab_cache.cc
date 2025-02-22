@@ -53,8 +53,8 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
 
         // Set batch_size_ with slow_start
         // TODO: slow_start(size_class);
-        if (batch_size_[size_class] < 10) {
-            batch_size_[size_class] += 1;
+        if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
+            batch_size_[size_class] ++;
         }
 
         uint32_t got = 0;

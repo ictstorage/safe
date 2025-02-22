@@ -1,8 +1,11 @@
 #ifndef SLABCACHE_HH
 #define SLABCACHE_HH
 
+#include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "common/macros.hh"
 #include "common/normal_list.hh"
+#include "mm/config.hh"
 #include "mm/pageheap.hh"
 #include "mm/slab.hh"
 #include <cstdint>
@@ -15,7 +18,6 @@ namespace mm {
 class ThreadSlabCache {
 public:
     ThreadSlabCache() = delete;
-    // TODO: This constructor will be deprecated in the future
     ThreadSlabCache(uint32_t size_class_num,
                     PageHeap *pageheap)
                     : size_class_num_(size_class_num),
@@ -31,6 +33,12 @@ public:
 
         for (uint32_t i = 0; i < size_class_num; i++) {
             batch_size_[i] = 1;
+        }
+
+        // 128 KiB for each size class default
+        auto max_pages_num_per_size_class = 256 * KiB / mm::page_size_;
+        for (uint32_t i = 0; i < size_class_num; i++) {
+            max_slab_num_per_size_class_.push_back(max_pages_num_per_size_class / size_map.class_to_pages(i));
         }
     }
 
@@ -44,12 +52,22 @@ public:
                       batch_size_(size_class_num),
                       pageheap_(pageheap)
     {
-        for (uint32_t i = 0; i < size_class_num; i++) {
-            slab_nums_[i] = 0;
+      DEBUG_ASSERT(
+          max_cache_size_per_size_class <=
+              size_map.class_to_pages(size_map.get_size_class_num() - 1) *
+                  mm::page_size_,
+          "Max cache size is too large");
+      for (uint32_t i = 0; i < size_class_num; i++) {
+        slab_nums_[i] = 0;
         }
 
         for (uint32_t i = 0; i < size_class_num; i++) {
             batch_size_[i] = 1;
+        }
+
+        auto max_pages_num_per_size_class = max_cache_size_per_size_class / mm::page_size_;
+        for (uint32_t i = 0; i < size_class_num; i++) {
+            max_slab_num_per_size_class_.push_back(max_pages_num_per_size_class / size_map.class_to_pages(i));
         }
     }
     ~ThreadSlabCache() {}; // Not implemented yet
@@ -77,8 +95,7 @@ private:
     std::vector<uint32_t> slab_nums_;
     std::vector<uint32_t> batch_size_;
     std::vector<LastPosition> last_positions_;
-    // TODO: add max_cache_size_per_size_class_
-    // const uint64_t max_slab_num_per_size_class_;
+    std::vector<int> max_slab_num_per_size_class_;
     uint32_t slow_start(uint32_t size_class);
     PageHeap *pageheap_;
 
