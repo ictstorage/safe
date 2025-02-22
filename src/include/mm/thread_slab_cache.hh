@@ -18,8 +18,8 @@ namespace mm {
 class ThreadSlabCache {
 public:
     ThreadSlabCache() = delete;
-    ThreadSlabCache(uint32_t size_class_num,
-                    PageHeap *pageheap)
+    ThreadSlabCache(uint32_t size_class_num, PageHeap *pageheap,
+                    uint64_t max_cache_size_per_size_class = 256 * KiB)
                     : size_class_num_(size_class_num),
                       ordered_slab_lists_(size_class_num),
                       slab_nums_(size_class_num),
@@ -27,38 +27,13 @@ public:
                       batch_size_(size_class_num),
                       pageheap_(pageheap)
     {
+        DEBUG_ASSERT(
+            max_cache_size_per_size_class <=
+                size_map.class_to_pages(size_map.get_size_class_num() - 1) *
+                    mm::page_size_,
+            "Max cache size is too large");
         for (uint32_t i = 0; i < size_class_num; i++) {
             slab_nums_[i] = 0;
-        }
-
-        for (uint32_t i = 0; i < size_class_num; i++) {
-            batch_size_[i] = 1;
-        }
-
-        // 128 KiB for each size class default
-        auto max_pages_num_per_size_class = 256 * KiB / mm::page_size_;
-        for (uint32_t i = 0; i < size_class_num; i++) {
-            max_slab_num_per_size_class_.push_back(max_pages_num_per_size_class / size_map.class_to_pages(i));
-        }
-    }
-
-    ThreadSlabCache(uint32_t size_class_num,
-                    uint64_t max_cache_size_per_size_class,
-                    PageHeap *pageheap)
-                    : size_class_num_(size_class_num),
-                      ordered_slab_lists_(size_class_num),
-                      slab_nums_(size_class_num),
-                      last_positions_(size_class_num),
-                      batch_size_(size_class_num),
-                      pageheap_(pageheap)
-    {
-      DEBUG_ASSERT(
-          max_cache_size_per_size_class <=
-              size_map.class_to_pages(size_map.get_size_class_num() - 1) *
-                  mm::page_size_,
-          "Max cache size is too large");
-      for (uint32_t i = 0; i < size_class_num; i++) {
-        slab_nums_[i] = 0;
         }
 
         for (uint32_t i = 0; i < size_class_num; i++) {
@@ -68,6 +43,15 @@ public:
         auto max_pages_num_per_size_class = max_cache_size_per_size_class / mm::page_size_;
         for (uint32_t i = 0; i < size_class_num; i++) {
             max_slab_num_per_size_class_.push_back(max_pages_num_per_size_class / size_map.class_to_pages(i));
+        }
+
+        prev_slab_used_up_time_.resize(size_class_num);
+        batch_start_time_.resize(size_class_num);
+        batch_end_time_.resize(size_class_num);
+        for (uint32_t i = 0; i < size_class_num; i++) {
+            prev_slab_used_up_time_[i] = 0;
+            batch_start_time_[i] = 0;
+            batch_end_time_[i] = 0;
         }
     }
     ~ThreadSlabCache() {}; // Not implemented yet
@@ -98,6 +82,11 @@ private:
     std::vector<int> max_slab_num_per_size_class_;
     uint32_t slow_start(uint32_t size_class);
     PageHeap *pageheap_;
+
+    // Used for update batch_size_
+    std::vector<uint64_t> prev_slab_used_up_time_;
+    std::vector<uint64_t> batch_start_time_;
+    std::vector<uint64_t> batch_end_time_;
 
     // Allocate object from thread slab cache only
     void *allocate_object_locally(uint32_t size_class);
