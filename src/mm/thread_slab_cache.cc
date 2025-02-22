@@ -77,8 +77,30 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
     return allocate_object_locally(size_class);
 }
 
-
+// If you need to free an object, you should call ~RemotablePointer() to free the object
+// This function is used for rollback thread local object allocation
 void ThreadSlabCache::deallocate_object(uint32_t size_class, void *ptr) {
+    // Get slab and slot index
+    auto slab = last_positions_[size_class].last_slab->get_data();
+    auto slot_idx = last_positions_[size_class].slot_idx;
+    DEBUG_ASSERT(slab->test_slot(slot_idx), "Slot is not marked");
+
+    // Clear slot
+    slab->clear_slot(slot_idx);
+    // Rollback last_positions to last last position
+    if (slot_idx == 0) {
+        auto prev_slab_listnode = last_positions_[size_class].last_slab->get_prev();
+        if (prev_slab_listnode != nullptr) {
+            last_positions_[size_class] = {prev_slab_listnode, static_cast<uint32_t>(mm::size_map.get_object_num_per_slab(size_class) - 1)};
+        } else {
+            // The first slot, back to the initial state
+            last_positions_[size_class].last_slab = nullptr;
+            last_positions_[size_class].slot_idx = 0xFFFFFFFF;
+        }
+    } else {
+        last_positions_[size_class].slot_idx = slot_idx - 1;
+    }
+
     return;
 }
 
