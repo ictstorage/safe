@@ -44,7 +44,7 @@ bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_
 }
 
 void* RemotablePointer::dereference() {
-    uint32_t timeout = 100; // 100 us
+    uint32_t timeout = 500; // 500 us
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     while (true) {
@@ -77,7 +77,11 @@ void* RemotablePointer::dereference() {
                 auto new_addr = reinterpret_cast<uint64_t>(new_obj) | (_rp & ~address_mask);
                 auto cur_hot_byte = get_hotness_byte(_rp);
                 uint64_t h_byte = (cur_hot_byte + 1) & 0xFF;
-                auto res = cas_pointer(_rp, new_addr | (h_byte << hotness_shift) | access_mask | present_mask);
+                // Set A and P bit, H byte
+                // Unset M and E bit
+                auto new_pointer = new_addr | (h_byte << hotness_shift) | access_mask | present_mask;
+                new_pointer &= ~(moving_mask | evicting_mask);
+                auto res = cas_pointer(_rp, new_pointer);
                 if (!res) {
                     // If failed, continue and try again
                     mm::l_thread_slab_cache->deallocate_object(size_class_, new_obj);

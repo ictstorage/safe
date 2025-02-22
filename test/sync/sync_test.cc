@@ -41,10 +41,11 @@ void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
                    (_rp & safe::RemotablePointer::address_mask) |
                    safe::RemotablePointer::address_prefix),
                256);
+        usleep(rand() % 50);
         auto _rp_new_addr = reinterpret_cast<uint64_t>(new_space) | (_rp & ~safe::RemotablePointer::address_mask);
         _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
         if (!r_p->cas_pointer(_rp_m, _rp_new_addr)) {
-            common::info("Accessing during moving");
+            // common::info("Accessing during moving, round %lu", r);
         }
 
         static int c = 0;
@@ -62,6 +63,7 @@ void user_deref_object(safe::RemotablePointer *r_p, int *ret) {
     DEBUG_ASSERT(mm::l_thread_slab_cache == nullptr, "Thread slab cache should be nullptr");
     srand(time(NULL));
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
+    mm::l_thread_slab_cache->allocate_object(mm::size_map.get_size_class(256));
     uint32_t last_version = 0;
     while (true) {
         void *object = r_p->dereference();
