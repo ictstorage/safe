@@ -9,11 +9,11 @@
 #include <pthread.h>
 #include "mm/mm.hh"
 
-namespace safe {
+namespace rp {
 
 uint64_t RemotablePointer::address_prefix = 0;
 pthread_spinlock_t reverse_pointer_map_lock;
-std::unordered_map<void*, safe::RemotablePointer*> reverse_pointer_map;
+std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
 
 void reverse_pointer_map_init() {
     if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {

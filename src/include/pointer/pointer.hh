@@ -8,7 +8,7 @@
 #include <sys/types.h>
 #include <unordered_map>
 
-namespace safe {
+namespace rp {
 
 class RemotablePointer {
 public:
@@ -58,7 +58,7 @@ private:
 };
 
 extern pthread_spinlock_t reverse_pointer_map_lock;
-extern std::unordered_map<void*, safe::RemotablePointer*> reverse_pointer_map;
+extern std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
 void reverse_pointer_map_init();
 
 } // namespace safe

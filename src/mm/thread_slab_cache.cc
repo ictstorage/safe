@@ -67,9 +67,17 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
                     }
                 }
             }
-            prev_slab_used_up_time_[size_class] = slab_used_up_time;
+            if (slab_used_up_time > 0) {
+                prev_slab_used_up_time_[size_class] = slab_used_up_time;
+            } else {
+                DEBUG_PANIC("slab_used_up_time is 0");
+            }
         }
 
+        // Put all slabs in ordered_slab_lists_[size_class] to global free list
+        // TODO: Implement this
+
+        // Batch allocate new slabs from pageheap
         uint32_t got = 0;
         uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class];
         Slab *slabs[slab_need];
@@ -85,6 +93,7 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
         }
         // Update last_positions_[size_class]
         last_positions_[size_class] = {ordered_slab_lists_[size_class].get_head(), (uint32_t)-1};
+        batch_start_time_[size_class] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
     return allocate_object_locally(size_class);

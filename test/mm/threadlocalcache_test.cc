@@ -1,7 +1,5 @@
-#include <iostream>
 #include "common/debug_info.hh"
 #include "mm/mm.hh"
-#include "mm/pagemap.hh"
 
 int main() {
     uint64_t max_pages_usage = 10 * GiB / mm::page_size_;

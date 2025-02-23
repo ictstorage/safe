@@ -12,20 +12,20 @@
 #include <thread>
 #include <unistd.h>
 
-void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
+void filter_move_object(rp::RemotablePointer *r_p, int *ret) {
     srand(time(NULL));
     while (true) {
         uint64_t _rp = 0;
         do {
             _rp = reinterpret_cast<uint64_t>(r_p->load_pointer());
-            if (_rp & safe::RemotablePointer::moving_mask || _rp & safe::RemotablePointer::evicting_mask) {
+            if (_rp & rp::RemotablePointer::moving_mask || _rp & rp::RemotablePointer::evicting_mask) {
                 common::error("M and E bit should not be set, pointer %p", _rp);
                 *ret = -1;
                 return;
             }
-        } while (_rp & safe::RemotablePointer::access_mask);
+        } while (_rp & rp::RemotablePointer::access_mask);
 
-        auto _rp_m = _rp | safe::RemotablePointer::moving_mask;
+        auto _rp_m = _rp | rp::RemotablePointer::moving_mask;
         // Use CAS to update the pointer
         if (!r_p->cas_pointer(_rp, _rp_m)) {
             // common::info("Moving bit set failed");
@@ -36,12 +36,12 @@ void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
         void *new_space = new char[256];
         memcpy(new_space,
                reinterpret_cast<void *>(
-                   (_rp & safe::RemotablePointer::address_mask) |
-                   safe::RemotablePointer::address_prefix),
+                   (_rp & rp::RemotablePointer::address_mask) |
+                   rp::RemotablePointer::address_prefix),
                256);
         usleep(rand() % 50);
-        auto _rp_new_addr = reinterpret_cast<uint64_t>(new_space) | (_rp & ~safe::RemotablePointer::address_mask);
-        _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
+        auto _rp_new_addr = reinterpret_cast<uint64_t>(new_space) | (_rp & ~rp::RemotablePointer::address_mask);
+        _rp_new_addr &= ~rp::RemotablePointer::moving_mask;
         if (!r_p->cas_pointer(_rp_m, _rp_new_addr)) {
             // common::info("Accessing during moving, round %lu", r);
         }
@@ -57,7 +57,7 @@ void filter_move_object(safe::RemotablePointer *r_p, int *ret) {
     *ret = 0;
 }
 
-void user_deref_object(safe::RemotablePointer *r_p, int *ret) {
+void user_deref_object(rp::RemotablePointer *r_p, int *ret) {
     DEBUG_ASSERT(mm::l_thread_slab_cache == nullptr, "Thread slab cache should be nullptr");
     srand(time(NULL));
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
@@ -105,8 +105,8 @@ int main () {
     {
         void *object = new char[256];
         auto size_class = mm::size_map.get_size_class(256);
-        safe::reverse_pointer_map_init();
-        safe::RemotablePointer *r_p = new safe::RemotablePointer(object, size_class);
+        rp::reverse_pointer_map_init();
+        rp::RemotablePointer *r_p = new rp::RemotablePointer(object, size_class);
 
         // Start two threads, and get thread return value
         // return value pointer
