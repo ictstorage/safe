@@ -1,7 +1,7 @@
 #ifndef SAFE_ALLOC_HH
 #define SAFE_ALLOC_HH
 
-#include "pointer/pointer.hh"
+#include "api/pointer.hh"
 
 namespace safe {
 

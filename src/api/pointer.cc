@@ -1,4 +1,4 @@
-#include "pointer/pointer.hh"
+#include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/sizemap.hh"
@@ -9,7 +9,7 @@
 #include <pthread.h>
 #include "mm/mm.hh"
 
-namespace rp {
+namespace safe {
 
 uint64_t RemotablePointer::address_prefix = 0;
 pthread_spinlock_t reverse_pointer_map_lock;

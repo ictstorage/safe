@@ -2,7 +2,7 @@
 #include "common/debug_assert.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/sizemap.hh"
-#include "pointer/pointer.hh"
+#include "api/pointer.hh"
 #include <cstdint>
 #include <cstring>
 #include <pthread.h>
@@ -49,11 +49,11 @@ void Filtering::filtering_one_size_class(int size_class) {
             }
 
             // Get RemotablePointer pointer from reverse_pointer_map.
-            pthread_spin_lock(&rp::reverse_pointer_map_lock);
-            auto _it = rp::reverse_pointer_map.find(reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()) + j * size_map.class_to_size(size_class)));
-            pthread_spin_unlock(&rp::reverse_pointer_map_lock);
+            pthread_spin_lock(&safe::reverse_pointer_map_lock);
+            auto _it = safe::reverse_pointer_map.find(reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()) + j * size_map.class_to_size(size_class)));
+            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
 
-            if (_it == rp::reverse_pointer_map.end()) {
+            if (_it == safe::reverse_pointer_map.end()) {
                 // Object is free
                 continue;
             }
@@ -69,18 +69,18 @@ void Filtering::filtering_one_size_class(int size_class) {
                 uint64_t pointer_content = 0;
                 do {
                     pointer_content = _rp->load_pointer();
-                    if (pointer_content & rp::RemotablePointer::evicting_mask | pointer_content & rp::RemotablePointer::moving_mask) {
+                    if (pointer_content & safe::RemotablePointer::evicting_mask | pointer_content & safe::RemotablePointer::moving_mask) {
                         DEBUG_PANIC("M/E bit should not be set");
                     }
-                } while (pointer_content & rp::RemotablePointer::access_mask);
+                } while (pointer_content & safe::RemotablePointer::access_mask);
 
                 // Set M bit
-                _rp_m = pointer_content | rp::RemotablePointer::moving_mask;
+                _rp_m = pointer_content | safe::RemotablePointer::moving_mask;
                 if (!_rp->cas_pointer(pointer_content, _rp_m)) {
                     continue;
                 }
-                hotness = rp::RemotablePointer::get_hotness_byte(pointer_content);
-                obj_addr = reinterpret_cast<void*>((pointer_content & rp::RemotablePointer::address_mask) | rp::RemotablePointer::address_prefix);
+                hotness = safe::RemotablePointer::get_hotness_byte(pointer_content);
+                obj_addr = reinterpret_cast<void*>((pointer_content & safe::RemotablePointer::address_mask) | safe::RemotablePointer::address_prefix);
             }
 
 
@@ -121,9 +121,9 @@ void Filtering::filtering_one_size_class(int size_class) {
             }
 
             // Interact with object pointer
-            auto _rp_new_addr = new_obj_addr | (_rp_m & ~rp::RemotablePointer::address_mask);
-            _rp_new_addr &= ~rp::RemotablePointer::moving_mask;
-            _rp_new_addr = rp::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / 2);
+            auto _rp_new_addr = new_obj_addr | (_rp_m & ~safe::RemotablePointer::address_mask);
+            _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
+            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / 2);
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
             }

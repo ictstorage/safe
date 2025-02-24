@@ -1,5 +1,5 @@
 #include "api/api.hh"
-#include "pointer/pointer.hh"
+#include "api/pointer.hh"
 
 namespace safe {
 

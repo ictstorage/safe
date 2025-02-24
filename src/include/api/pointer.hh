@@ -8,7 +8,7 @@
 #include <sys/types.h>
 #include <unordered_map>
 
-namespace rp {
+namespace safe {
 
 class RemotablePointer {
 public:
