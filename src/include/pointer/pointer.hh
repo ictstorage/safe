@@ -44,8 +44,13 @@ public:
 
     static uint64_t address_prefix;
 
-    inline char get_hotness_byte(uint64_t p) {
+    static inline char get_hotness_byte(uint64_t p) {
         return (p >> hotness_shift) & 0xFF;
+    }
+
+    static inline uint64_t set_hotness_byte(uint64_t p, char h) {
+        uint64_t _h = h;
+        return (p & ~(0xFFULL << hotness_shift)) | (_h << hotness_shift);
     }
 
 private:
