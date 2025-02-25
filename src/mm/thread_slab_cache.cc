@@ -1,6 +1,7 @@
 #include "mm/thread_slab_cache.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
+#include "mm/global_slab_cache.hh"
 #include "mm/sizemap.hh"
 #include <cstdint>
 
@@ -46,12 +47,16 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
     if (last_positions_[size_class].last_slab == nullptr
         || (last_positions_[size_class].slot_idx == mm::size_map.get_object_num_per_slab(size_class) - 1
             && last_positions_[size_class].last_slab->get_next() == nullptr)) {
-        // TODO:
+        // Batch allocate new slabs from pageheap
         // 1. Put all slabs in ordered_slab_lists_[size_class] to global free list
         // 2. Batch allocate new slabs from pageheap
         // 3. Update last_positions_[size_class]
 
-        // Set batch_size_ with slow_start
+        // 1. Put all slabs in ordered_slab_lists_[size_class] to global free list
+        global_slab_cache.push_back_slabs(ordered_slab_lists_[size_class]);
+        DEBUG_ASSERT(ordered_slab_lists_[size_class].empty(), "ordered_slab_lists_ is not empty");
+
+        // Update batch_size_ with slow_start
         batch_end_time_[size_class] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         if (slab_nums_[size_class] != 0) {
             auto slab_used_up_time = (batch_end_time_[size_class] - batch_start_time_[size_class]) / slab_nums_[size_class];
@@ -74,13 +79,9 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
             }
         }
 
-        // Put all slabs in ordered_slab_lists_[size_class] to global free list
-        // TODO: Implement this
-
-        // Batch allocate new slabs from pageheap
+        // 2. Batch allocate new slabs from pageheap
         uint32_t got = 0;
-        uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class];
-        Slab *slabs[slab_need];
+        uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class]; Slab *slabs[slab_need];
         memset(slabs, 0, sizeof(Slab*) * slab_need);
         pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
         if (got == 0) {
@@ -91,7 +92,8 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
             slabs[i]->set_size_class(size_class);
             ordered_slab_lists_[size_class].push_back(slabs[i]);
         }
-        // Update last_positions_[size_class]
+
+        // 3. Update last_positions_[size_class]
         last_positions_[size_class] = {ordered_slab_lists_[size_class].get_head(), (uint32_t)-1};
         batch_start_time_[size_class] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }

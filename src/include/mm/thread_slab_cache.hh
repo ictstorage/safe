@@ -5,7 +5,7 @@
 #include "common/debug_info.hh"
 #include "common/macros.hh"
 #include "common/normal_list.hh"
-#include "mm/config.hh"
+#include "mm/page.hh"
 #include "mm/pageheap.hh"
 #include "mm/slab.hh"
 #include <cstdint>

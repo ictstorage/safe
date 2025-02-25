@@ -55,8 +55,8 @@ public:
 
     // Push back slabs to the global slab cache from thread slab cache or remote slabs.
     void push_back_slabs(common::LinkedList<mm::Slab *> &slabs) {
-        for (auto it = slabs.get_head(); it->get_next() != nullptr; it = it->get_next()) {
-            auto slab = it->get_data();
+        while (!slabs.empty()) {
+            auto slab = slabs.pop_front();
             slab->set_slab_unfiltered();
             if (slab->get_num_pages() <= size_map.class_to_pages(size_map.get_size_class_num() - 1)) {
                 // Small object slab
