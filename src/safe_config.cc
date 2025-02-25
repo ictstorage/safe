@@ -1,0 +1,127 @@
+#include "safe_config.hh"
+#include "common/debug_info.hh"
+#include "common/string_util.hh"
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+namespace safe {
+
+void SafeConfig::add_option(char short_name, std::string long_name, std::string desc, bool has_arg, int arg_no) {
+    for (auto i = options.begin(); i != options.end(); i++) {
+        if (i->short_name == short_name || i->long_name == long_name) {
+            common::error("Option %c or %s already exists", short_name, long_name.c_str());
+            std::exit(1);
+        }
+
+        if (arg_no == i->arg_no) {
+            common::error("Argument number %d already exists", arg_no);
+            std::exit(1);
+        }
+    }
+
+    options.push_back(Option{short_name, long_name, desc, has_arg, arg_no});
+}
+
+void SafeConfig::add_options() {
+    add_option('h', "help", "Print help message", false, 0);
+    add_option('c', "capacity", "Capacity of Local Memory", true, 1);
+}
+
+SafeConfig::SafeConfig(int argc, char** argv) {
+    add_options();
+
+    // Parse arguments from command line
+    // Get the arg_no and arg
+    for (int i = 0; i < argc; i ++) {
+        int cur_arg_no = -1;
+        std::string cur_arg;
+        if (argv[i][0] == '-') {
+            if (argv[i][1] == '-') {
+                // Long option
+                std::string long_name = argv[i] + 2;
+                for (auto j = options.begin(); j != options.end(); j++) {
+                    if (j->long_name == long_name) {
+                        if (j->has_arg) {
+                            if (i + 1 < argc) {
+                                cur_arg = argv[i + 1];
+                            } else {
+                                common::error("Option %s needs an argument", long_name.c_str());
+                                std::exit(1);
+                            }
+                            i++;
+                        } else {
+                            cur_arg = "";
+                        }
+                        cur_arg_no = j->arg_no;
+                    }
+                }
+            } else {
+                // Short option
+                char short_name = argv[i][1];
+                for (auto j = options.begin(); j != options.end(); j++) {
+                    if (j->short_name == short_name) {
+                        if (j->has_arg) {
+                            if (i + 1 < argc) {
+                                cur_arg = argv[i + 1];
+                            } else {
+                                common::error("Option %c needs an argument", short_name);
+                                std::exit(1);
+                            }
+                            i++;
+                        } else {
+                            cur_arg = "";
+                        }
+                        cur_arg_no = j->arg_no;
+                    }
+                }
+            }
+        }
+        do_option(cur_arg_no, cur_arg);
+    }
+}
+
+void SafeConfig::do_help() {
+    std::cout << "Help message" << std::endl;
+    for (auto opt : options) {
+        std::cout << "-" << opt.short_name << ", --" << opt.long_name << " " << opt.desc << std::endl;
+    }
+}
+
+void SafeConfig::do_option(int i, std::string cur_arg) {
+    switch (i) {
+        case 0:
+            do_help();
+            break;
+        case 1: {
+            common::info("Capacity of Local Memory is %s", cur_arg.c_str());
+            auto capacity = common::parse_size(cur_arg);
+            if (capacity < 2 * MiB) {
+                common::error("Capacity should be larger than 2MiB");
+                std::exit(1);
+            }
+            if (capacity % 2 * MiB != 0) {
+                common::error("Capacity should be multiple of 2MiB");
+                std::exit(1);
+            }
+            if (capacity > 50 * GiB) {
+                common::error("Capacity should be less than 50GiB");
+                std::exit(1);
+            }
+            max_pages_usage = capacity >> mm::page_shift_;
+            break;
+        }
+        default:
+            common::error("Unknown option");
+            std::exit(1);
+    }
+}
+
+void SafeConfig::check_options() {
+    if (max_pages_usage == 0) {
+        common::error("Capacity of Local Memory is not set");
+        std::exit(1);
+    }
+}
+
+} // namespace safe

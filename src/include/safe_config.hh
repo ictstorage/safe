@@ -1,0 +1,64 @@
+#ifndef SAFE_CONFIG_HH
+#define SAFE_CONFIG_HH
+
+#include "common/macros.hh"
+#include "mm/page.hh"
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace safe {
+
+struct Option {
+    char short_name;
+    std::string long_name;
+    std::string desc;
+    bool has_arg;
+    int arg_no;
+};
+
+class SafeConfig {
+public:
+    // PageHeap
+    //===================================================================
+    // Maximum pages usage
+    uint64_t max_pages_usage;
+
+    // Small slabs are less or equal than max_small_slab_pages
+    // Use 1MB(128 8KiB pages) default.
+    uint32_t max_small_slab_pages = 128;
+
+    // Least pages mmapped one time.
+    uint32_t least_mmap_pages = 2 * MiB;
+    //===================================================================
+
+    // Filtering
+    //===================================================================
+    // Least interval between two filtering operations on the same slab.
+    // 10ms default.
+    uint64_t interval_us = 10 * 1000;
+    int filtering_threads_num = 2;
+    //===================================================================
+
+    // API
+    //===================================================================
+    // Object allocation timeout, us
+    uint32_t object_allocation_timeout = 1000;
+    //===================================================================
+
+    SafeConfig(int argc, char** argv);
+    ~SafeConfig(){};
+    DISALLOW_COPY_AND_MOVE(SafeConfig);
+
+private:
+    void add_options();
+    void add_option(char short_name, std::string long_name, std::string desc, bool has_arg, int no);
+    void do_option(int i, std::string cur_arg);
+    void do_help();
+    void check_options();
+    std::vector<Option> options;
+};
+
+}
+
+#endif // SAFE_CONFIG_HH
