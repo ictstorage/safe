@@ -48,9 +48,11 @@ void Filtering::filtering_one_size_class(int size_class) {
                 continue;
             }
 
+            void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()) + j * size_map.class_to_size(size_class));
+
             // Get RemotablePointer pointer from reverse_pointer_map.
             pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            auto _it = safe::reverse_pointer_map.find(reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()) + j * size_map.class_to_size(size_class)));
+            auto _it = safe::reverse_pointer_map.find(object_addr);
             pthread_spin_unlock(&safe::reverse_pointer_map_lock);
 
             if (_it == safe::reverse_pointer_map.end()) {
@@ -59,13 +61,13 @@ void Filtering::filtering_one_size_class(int size_class) {
             }
 
             uint32_t hotness = 0;
-            void *obj_addr = 0;
             uint64_t _rp_m = 0;
             auto _rp = _it->second;
             DEBUG_ASSERT(_rp, "RemotablePointer is nullptr");
 
             // RemotablePointer interaction.
             while (true) {
+                void *obj_addr = 0;
                 uint64_t pointer_content = 0;
                 do {
                     pointer_content = _rp->load_pointer();
@@ -81,6 +83,8 @@ void Filtering::filtering_one_size_class(int size_class) {
                 }
                 hotness = safe::RemotablePointer::get_hotness_byte(pointer_content);
                 obj_addr = reinterpret_cast<void*>((pointer_content & safe::RemotablePointer::address_mask) | safe::RemotablePointer::address_prefix);
+                DEBUG_ASSERT(obj_addr == object_addr, "Object address inconsistent");
+                break;
             }
 
 
@@ -100,7 +104,7 @@ void Filtering::filtering_one_size_class(int size_class) {
                                    hot_buffer_[size_class]->get_start_addr()) +
                                hot_buffer_next_pos_[size_class] *
                                    size_map.class_to_size(size_class);
-                memcpy(reinterpret_cast<void*>(new_obj_addr), obj_addr, size_map.class_to_size(size_class));
+                memcpy(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class));
                 hot_buffer_next_pos_[size_class]++;
             } else {
                 if (cold_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
@@ -116,7 +120,7 @@ void Filtering::filtering_one_size_class(int size_class) {
                                    cold_buffer_[size_class]->get_start_addr()) +
                                cold_buffer_next_pos_[size_class] *
                                    size_map.class_to_size(size_class);
-                memcpy(reinterpret_cast<void*>(new_obj_addr), obj_addr, size_map.class_to_size(size_class));
+                memcpy(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class));
                 cold_buffer_next_pos_[size_class]++;
             }
 
@@ -126,6 +130,11 @@ void Filtering::filtering_one_size_class(int size_class) {
             _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / 2);
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
+            } else {
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                safe::reverse_pointer_map.erase(object_addr);
+                safe::reverse_pointer_map.insert(std::make_pair(reinterpret_cast<void*>(new_obj_addr), _rp));
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
             }
         }
 
