@@ -7,17 +7,23 @@ namespace safe {
 
 // Initialize safe runtime.
 // Start background threads.
-void safe_init();
+void safe_init(int argc, char **argv);
 
+// Allocate an object, return the remotable pointer of it.
 RemotablePointer* salloc(size_t size);
+
+// Free this object.
 void sfree(RemotablePointer* r_p);
+
+// Dereference the object.
 void* sdereference(RemotablePointer* r_p);
+
+// Cancel the dereference.
 void scancel_dereference(RemotablePointer* r_p);
 
-// This function will start a thread with the given function and arguments.
-// The thread will dereference the object and cancel the dereference.
-template <typename Function, typename... Args>
-void new_mutator(Function func, Args&&... args);
+// Call this funtion to register current thread as a mutator.
+// Then the thread can call salloc, sfree, sdereference, scancel_dereference.
+void safe_mutator_register();
 
 } // namespace safe
 

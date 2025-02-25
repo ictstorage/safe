@@ -2,7 +2,7 @@
 #define SIZEMAP_HH
 
 #include "common/debug_info.hh"
-#include "mm/config.hh"
+#include "mm/page.hh"
 #include <cstdint>
 #include <vector>
 

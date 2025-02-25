@@ -4,7 +4,7 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "common/macros.hh"
-#include "mm/config.hh"
+#include "mm/page.hh"
 #include "mm/sizemap.hh"
 #include "vector"
 #include "common/normal_list.hh"

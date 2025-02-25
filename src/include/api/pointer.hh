@@ -18,7 +18,7 @@ public:
     ~RemotablePointer();
     DISALLOW_COPY_AND_MOVE(RemotablePointer);
 
-    void* dereference();
+    void* dereference(uint32_t object_allocation_timeout = 1000);
     void cancel_dereference();
     inline uint64_t load_pointer() {
         return pointer_.load();

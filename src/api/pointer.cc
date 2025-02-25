@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <pthread.h>
+#include <sys/types.h>
 #include "mm/mm.hh"
 
 namespace safe {
@@ -57,8 +58,8 @@ bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_
     return false;
 }
 
-void* RemotablePointer::dereference() {
-    uint32_t timeout = 500; // 500 us
+void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
+    uint32_t local_dereference_timeout = 500; // 500 us
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     while (true) {
@@ -68,7 +69,7 @@ void* RemotablePointer::dereference() {
         if (_rp & moving_mask || _rp & evicting_mask) {
             // If not small object, wait the object to be moved
             if (size_class_ >= mm::size_map.get_size_class_num()) {
-                if (check_timeout(start, timeout)) {
+                if (check_timeout(start, local_dereference_timeout)) {
                     DEBUG_PANIC("Dereference timeout");
                     return nullptr;
                 }
@@ -78,7 +79,7 @@ void* RemotablePointer::dereference() {
             auto new_obj = mm::l_thread_slab_cache->allocate_object_from_local(size_class_);
             if (new_obj == nullptr) {
                 // If no avaliable space in threadlocal cache, wait the object to be moved
-                if (check_timeout(start, timeout)) {
+                if (check_timeout(start, local_dereference_timeout)) {
                     DEBUG_PANIC("Dereference timeout");
                     return nullptr;
                 }
@@ -100,7 +101,7 @@ void* RemotablePointer::dereference() {
                     // If failed, continue and try again
                     mm::l_thread_slab_cache->deallocate_object(size_class_, new_obj);
                     common::info("snapshot failed");
-                    if (check_timeout(start, timeout)) {
+                    if (check_timeout(start, local_dereference_timeout)) {
                         DEBUG_PANIC("Dereference timeout");
                         return nullptr;
                     }
@@ -143,7 +144,7 @@ void* RemotablePointer::dereference() {
             return reinterpret_cast<void*>((_rp & address_mask) | address_prefix);
         }
         // If failed, continue and try again
-        if (check_timeout(start, timeout)) {
+        if (check_timeout(start, local_dereference_timeout)) {
             DEBUG_PANIC("Dereference timeout");
             return nullptr;
         }

@@ -91,7 +91,7 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     }
 
     // Align to min_mmap_pages_
-    auto aligned_num_pages = num_pages % min_mmap_pages_ == 0 ? num_pages : (num_pages / min_mmap_pages_ + 1) * min_mmap_pages_;
+    auto aligned_num_pages = num_pages % least_mmap_pages_ == 0 ? num_pages : (num_pages / least_mmap_pages_+ 1) * least_mmap_pages_;
     auto memory_size = aligned_num_pages * mm::page_size_;
     auto hugepage_addr = mmap(nullptr, memory_size, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);

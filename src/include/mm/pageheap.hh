@@ -16,9 +16,9 @@ namespace mm {
 
 class PageHeap {
 public:
-    PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t min_mmap_pages)
+    PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages)
         : max_pages_usage_(max_pages_usage),
-        max_small_slab_pages_(max_small_slab_pages), min_mmap_pages_(min_mmap_pages), mmapped_pages_(0),
+        max_small_slab_pages_(max_small_slab_pages), least_mmap_pages_(least_mmap_pages), mmapped_pages_(0),
         free_pages_(0), pagemap(first_level_bit, second_level_bit), free_small_slab_lists(max_small_slab_pages_)
         {
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
@@ -47,7 +47,7 @@ public:
 private:
     // Page size is defined by SAFE, not by system-defined 4KB page
     const uint32_t max_small_slab_pages_; // 128 default
-    const uint64_t min_mmap_pages_; // 2MB hugepage default
+    const uint64_t least_mmap_pages_; // 2MB hugepage default
     const uint64_t max_pages_usage_;
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;

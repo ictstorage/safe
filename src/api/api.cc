@@ -1,11 +1,62 @@
 #include "api/api.hh"
 #include "api/pointer.hh"
+#include "mm/filtering.hh"
+#include "mm/sizemap.hh"
+#include "mm/mm.hh"
+#include "safe_config.hh"
+#include <chrono>
 
 namespace safe {
 
+static uint32_t object_allocation_timeout;
+static SafeConfig *config;
 
-void safe_init() {
+void safe_init(int argc, char **argv) {
+    config = new SafeConfig(argc, argv);
+
+    // Create PageHeap
+    mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
+
+    // Start filtering threads
+    for (int i = 0; i < config->filtering_threads_num; i++) {
+        mm::Filtering::filtering_execute(config->interval_us);
+    }
+
     reverse_pointer_map_init();
+}
+
+RemotablePointer *salloc(size_t size) {
+    uint32_t size_class = mm::size_map.get_size_class(size);
+    auto start= std::chrono::system_clock::now();
+    while(true){
+        void *obj = mm::l_thread_slab_cache->allocate_object(size_class);
+        if (obj == nullptr) {
+            auto end = std::chrono::system_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+            if (duration.count() > object_allocation_timeout) {
+                DEBUG_PANIC("Object allocation timeout");
+                common::error("Object allocation timeout");
+            }
+        } else {
+            return new RemotablePointer(obj, size_class);
+        }
+    }
+}
+
+void *sdereference(RemotablePointer *rp) {
+    return rp->dereference(object_allocation_timeout);
+}
+
+void scancel_dereference(RemotablePointer *rp) {
+    rp->cancel_dereference();
+}
+
+void sfree(RemotablePointer *rp) {
+    delete rp;
+}
+
+void safe_mutator_register() {
+    mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
 }
 
 } // namespace safe
