@@ -9,6 +9,9 @@ namespace safe {
 // Start background threads.
 void safe_init(int argc, char **argv);
 
+// Get the capacity of memory pool.
+size_t safe_get_capacity();
+
 // Allocate an object, return the remotable pointer of it.
 RemotablePointer* salloc(size_t size);
 

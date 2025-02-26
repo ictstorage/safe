@@ -80,7 +80,6 @@ private:
     std::vector<uint32_t> batch_size_;
     std::vector<LastPosition> last_positions_;
     std::vector<int> max_slab_num_per_size_class_;
-    uint32_t slow_start(uint32_t size_class);
     PageHeap *pageheap_;
 
     // Used for update batch_size_

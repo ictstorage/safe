@@ -9,6 +9,8 @@
 namespace safe {
 
 static uint32_t object_allocation_timeout;
+// Constructed in safe_init
+// Release after program exit
 static SafeConfig *config;
 
 void safe_init(int argc, char **argv) {
@@ -23,6 +25,11 @@ void safe_init(int argc, char **argv) {
     }
 
     reverse_pointer_map_init();
+}
+
+size_t safe_get_capacity() {
+    // TODO: Add remote memory space
+    return mm::l_pageheap->get_capacity();
 }
 
 RemotablePointer *salloc(size_t size) {

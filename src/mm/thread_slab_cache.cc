@@ -128,11 +128,6 @@ void ThreadSlabCache::deallocate_object(uint32_t size_class, void *ptr) {
     return;
 }
 
-uint32_t ThreadSlabCache::slow_start(uint32_t size_class) {
-    // Create new slab, push it to ordered_slab_lists_[size_class], return slot index
-    // ...existing code...
-    return 0;
-}
 
 thread_local ThreadSlabCache *l_thread_slab_cache = nullptr;
 

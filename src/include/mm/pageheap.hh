@@ -44,6 +44,11 @@ public:
     // Used for testing.
     bool check_pagemap_integrity();
 
+    // Get the capacity of the page heap.
+    uint64_t get_capacity() {
+        return max_pages_usage_ * mm::page_size_;
+    }
+
 private:
     // Page size is defined by SAFE, not by system-defined 4KB page
     const uint32_t max_small_slab_pages_; // 128 default
