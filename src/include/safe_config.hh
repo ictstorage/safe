@@ -17,6 +17,13 @@ struct Option {
     int arg_no;
 };
 
+class TestConfig {
+public:
+    int thread_num  = 1;
+};
+
+extern TestConfig test_config;
+
 class SafeConfig {
 public:
     // PageHeap

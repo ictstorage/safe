@@ -5,6 +5,8 @@
 #include "mm/mm.hh"
 #include "safe_config.hh"
 #include <chrono>
+#include <thread>
+#include <vector>
 
 namespace safe {
 
@@ -12,6 +14,7 @@ static uint32_t object_allocation_timeout;
 // Constructed in safe_init
 // Release after program exit
 static SafeConfig *config;
+std::vector<std::thread> filtering_threads;
 
 void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
@@ -21,10 +24,16 @@ void safe_init(int argc, char **argv) {
 
     // Start filtering threads
     for (int i = 0; i < config->filtering_threads_num; i++) {
-        mm::Filtering::filtering_execute(config->interval_us);
+        filtering_threads.push_back(std::thread(mm::Filtering::filtering_execute, config->interval_us));
     }
 
     reverse_pointer_map_init();
+}
+
+void safe_exit() {
+    delete config;
+    delete mm::l_pageheap;
+
 }
 
 size_t safe_get_capacity() {

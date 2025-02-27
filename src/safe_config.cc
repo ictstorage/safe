@@ -7,6 +7,8 @@
 
 namespace safe {
 
+TestConfig test_config;
+
 void SafeConfig::add_option(char short_name, std::string long_name, std::string desc, bool has_arg, int arg_no) {
     for (auto i = options.begin(); i != options.end(); i++) {
         if (i->short_name == short_name || i->long_name == long_name) {
@@ -25,10 +27,13 @@ void SafeConfig::add_option(char short_name, std::string long_name, std::string 
 
 void SafeConfig::add_options() {
     add_option('h', "help", "Print help message", false, 0);
-    add_option('c', "capacity", "Capacity of Local Memory", true, 1);
+    add_option('c', "capacity", "Capacity of local memory", true, 1);
+    add_option('t', "threads_num", "Number of test threads", true, 2);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
+    argc --;
+    argv ++;
     add_options();
 
     // Parse arguments from command line
@@ -79,6 +84,7 @@ SafeConfig::SafeConfig(int argc, char** argv) {
         }
         do_option(cur_arg_no, cur_arg);
     }
+    check_options();
 }
 
 void SafeConfig::do_help() {
@@ -92,7 +98,7 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
     switch (i) {
         case 0:
             do_help();
-            break;
+            std::exit(0);
         case 1: {
             common::info("Capacity of Local Memory is %s", cur_arg.c_str());
             auto capacity = common::parse_size(cur_arg);
@@ -109,6 +115,10 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 std::exit(1);
             }
             max_pages_usage = capacity >> mm::page_shift_;
+            break;
+        }
+        case 2: {
+            test_config.thread_num = std::stoi(cur_arg);
             break;
         }
         default:

@@ -13,6 +13,7 @@
 namespace mm {
 
 thread_local Filtering *filtering_instance = nullptr;
+volatile int filtering_termination = 0;
 
 void Filtering::filtering_one_size_class(int size_class) {
     while (true) {
@@ -146,7 +147,7 @@ void Filtering::filtering_one_size_class(int size_class) {
 void Filtering::filtering_execute(uint64_t interval_us) {
     filtering_instance = new Filtering(interval_us);
     // Start filtering
-    while (true) {
+    while (!filtering_termination) {
         // Iterate all size classes from large to small
         for (int i = size_map.get_size_class_num() - 1; i >= 0; i--) {
             filtering_instance->filtering_one_size_class(i);

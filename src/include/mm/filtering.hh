@@ -9,6 +9,8 @@
 
 namespace mm {
 
+extern volatile int filtering_termination;
+
 class Filtering {
 public:
     Filtering(uint64_t interval_us) {
@@ -31,6 +33,9 @@ public:
 
     // Execute filtering
     static void filtering_execute(uint64_t interval_us);
+    static void terminate() {
+        filtering_termination = 1;
+    }
 
 private:
     // Thread local buffer for filtering threads
