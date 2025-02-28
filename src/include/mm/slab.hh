@@ -115,8 +115,11 @@ public:
     }
 
     void set_slab_unfiltered() {
-        last_filtered_time = std::chrono::system_clock::time_point::min();
+        DEBUG_ASSERT(bitmap, "Bitmap is nullptr");
+        // Set time to 100s before
+        last_filtered_time = std::chrono::system_clock::now() - std::chrono::seconds(100);
     }
+
 
 private:
     void *start_addr;
