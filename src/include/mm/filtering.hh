@@ -21,8 +21,8 @@ public:
         cold_buffer_next_pos_.resize(size_map.get_size_class_num());
 
         for (int i = 0; i < size_map.get_size_class_num(); i++) {
-            hot_buffer_[i] = l_pageheap->allocate_slab(size_map.class_to_pages(i));
-            cold_buffer_[i] = l_pageheap->allocate_slab(size_map.class_to_pages(i));
+            hot_buffer_[i] = nullptr;
+            cold_buffer_[i] = nullptr;
             hot_buffer_next_pos_[i] = 0;
             cold_buffer_next_pos_[i] = 0;
         }
