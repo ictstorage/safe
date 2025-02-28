@@ -95,7 +95,7 @@ void Filtering::filtering_one_size_class(int size_class) {
                 if (hot_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
                     // Buffer is full, return slab to global slab list
                     hot_buffer_[size_class]->set_last_filtered_time(std::chrono::system_clock::now());
-                    global_slab_cache.insert_head_small_object_slab(size_class, slab);
+                    global_slab_cache.insert_head_small_object_slab(size_class, hot_buffer_[size_class]);
                     hot_buffer_[size_class] = nullptr;
                     hot_buffer_next_pos_[size_class] = 0;
                 }
@@ -116,7 +116,7 @@ void Filtering::filtering_one_size_class(int size_class) {
                 if (cold_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
                     // Buffer is full, return slab to global slab list
                     cold_buffer_[size_class]->set_last_filtered_time(std::chrono::system_clock::now());
-                    global_slab_cache.insert_head_small_object_slab(size_class, slab);
+                    global_slab_cache.insert_head_small_object_slab(size_class, cold_buffer_[size_class]);
                     cold_buffer_[size_class] = nullptr;
                     cold_buffer_next_pos_[size_class] = 0;
                 }
