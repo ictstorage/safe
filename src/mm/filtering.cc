@@ -128,7 +128,8 @@ void Filtering::filtering_one_size_class(int size_class) {
             // Interact with object pointer
             auto _rp_new_addr = new_obj_addr | (_rp_m & ~safe::RemotablePointer::address_mask);
             _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
-            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / 2);
+            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / 8);
+            DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
             } else {

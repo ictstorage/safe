@@ -1,6 +1,8 @@
 #ifndef REMOTABLE_POINTER_HH
 #define REMOTABLE_POINTER_HH
 
+#include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "common/macros.hh"
 #include <atomic>
 #include <cstdint>
@@ -44,13 +46,26 @@ public:
 
     static uint64_t address_prefix;
 
-    static inline char get_hotness_byte(uint64_t p) {
-        return (p >> hotness_shift) & 0xFF;
+    static inline uint8_t get_hotness_byte(uint64_t p) {
+        return (p >> hotness_shift) & 0xFFULL;
     }
 
-    static inline uint64_t set_hotness_byte(uint64_t p, char h) {
+    static inline uint64_t set_hotness_byte(uint64_t p, uint8_t h) {
+        DEBUG_ASSERT(h <= 0xFFULL, "Hotness byte overflow");
         uint64_t _h = h;
         return (p & ~(0xFFULL << hotness_shift)) | (_h << hotness_shift);
+    }
+
+    static inline bool check_pointer_integrity(uint64_t p) {
+        // A bit, E bit and M bit should not be set at the same time
+        if ((p & access_mask) && (p & evicting_mask)) {
+            return false;
+        } else if ((p & access_mask) && (p & moving_mask)) {
+            return false;
+        } else if ((p & evicting_mask) && (p & moving_mask)) {
+            return false;
+        }
+        return true;
     }
 
 private:

@@ -30,12 +30,15 @@ RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     }
     DEBUG_ASSERT(address_prefix == (reinterpret_cast<uint64_t>(object_addr) & ~address_mask), "Address prefix inconsistent");
     uint64_t _addr = reinterpret_cast<uint64_t>(object_addr) & address_mask;
+    // Set hotness byte to 0
+    _addr = set_hotness_byte(_addr, 0);
     pointer_.store(_addr | present_mask);
 
     DEBUG_ASSERT(~(pointer_ & access_mask), "Access bit should not be set");
     DEBUG_ASSERT(pointer_ & present_mask, "Present bit should be set");
     DEBUG_ASSERT(~(pointer_ & moving_mask), "Moving bit should not be set");
     DEBUG_ASSERT(~(pointer_ & evicting_mask), "Evicting bit should not be set");
+    DEBUG_ASSERT(get_hotness_byte(pointer_) == 0, "Hotness byte should be 0");
     size_class_ = size_class;
 
     pthread_spin_lock(&reverse_pointer_map_lock);
@@ -91,10 +94,14 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 // Set new pointer
                 auto new_addr = reinterpret_cast<uint64_t>(new_obj) | (_rp & ~address_mask);
                 auto cur_hot_byte = get_hotness_byte(_rp);
-                uint64_t h_byte = (cur_hot_byte + 1) & 0xFF;
+                uint64_t h_byte = 0;
+                if (cur_hot_byte < 0xFF) {
+                    h_byte = (cur_hot_byte + 1) & 0xFFULL;
+                }
                 // Set A and P bit, H byte
+                auto new_pointer = new_addr | access_mask | present_mask;
+                new_pointer = set_hotness_byte(new_pointer, h_byte);
                 // Unset M and E bit
-                auto new_pointer = new_addr | (h_byte << hotness_shift) | access_mask | present_mask;
                 new_pointer &= ~(moving_mask | evicting_mask);
                 auto res = cas_pointer(_rp, new_pointer);
                 if (!res) {
@@ -119,8 +126,13 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
 
         // Set A bit and H byte
         auto cur_hot_byte = get_hotness_byte(_rp);
-        uint64_t h_byte = (cur_hot_byte + 1) & 0xFF;
-        auto res = cas_pointer(_rp, _rp | access_mask | (h_byte << hotness_shift));
+        uint64_t h_byte = 0;
+        if (cur_hot_byte < 0xFF) {
+            h_byte = (cur_hot_byte + 1) & 0xFFULL;
+        }
+        auto _rp_a = _rp | access_mask;
+        auto _rp_h = set_hotness_byte(_rp_a, h_byte);
+        auto res = cas_pointer(_rp, _rp_h);
         if (res) {
             // Success
             // ========================== Dereference Time ===============================
