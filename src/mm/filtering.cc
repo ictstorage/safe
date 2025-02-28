@@ -1,22 +1,28 @@
 #include "mm/filtering.hh"
 #include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/sizemap.hh"
 #include "api/pointer.hh"
+#include "mm/slab.hh"
+#include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <pthread.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <chrono>
+#include <inttypes.h>
 
 namespace mm {
 
 thread_local Filtering *filtering_instance = nullptr;
 volatile int filtering_termination = 0;
+std::atomic<uint64_t> filtered_slab_count(0);
 
 void Filtering::filtering_one_size_class(int size_class) {
-    while (true) {
+    while (filtering_termination == 0) {
         // Pop a slab from the global slab list tail
         auto slab = global_slab_cache.pop_back_small_object_slab(size_class);
         if (slab == nullptr) {
@@ -25,14 +31,13 @@ void Filtering::filtering_one_size_class(int size_class) {
         // Check if slab with interval exceeds the threshold
         // If exceeds, start filtering every objects on the slab
         // else, filter next size class slab
-        auto now = std::chrono::system_clock::now();
-        auto last_filtered_time = slab->get_last_filtered_time();
-        auto ival = std::chrono::duration_cast<std::chrono::microseconds>(now - last_filtered_time).count();
-        if (ival <= interval_us_) {
-            // Insert to the global slab list front
-            global_slab_cache.insert_head_small_object_slab(size_class, slab);
-            return;
-        }
+        // auto now = std::chrono::system_clock::now();
+        // auto last_filtered_time = slab->get_last_filtered_time();
+        // auto ival = std::chrono::duration_cast<std::chrono::microseconds>(now - last_filtered_time).count();
+        // if (ival <= interval_us_) {
+        //     global_slab_cache.push_back_small_object_slab(size_class, slab);
+        //     return;
+        // }
         //  Start filtering
         // 1. For each object in the slab, check if it is free or not
         // 2. Then check if it is hot or cold
@@ -41,6 +46,10 @@ void Filtering::filtering_one_size_class(int size_class) {
         //  4.1 If buffer is full, return the slab to global slab list
         // 5. Update the last filtered time
         // 6. Return the slab to pageheap
+        if (slab->get_stat() == SlabStatus::FREE) {
+            common::error("Slab status is FREE, size_class: %d, slab %p", size_class, slab);
+        }
+        DEBUG_ASSERT(slab->get_stat() != SlabStatus::FREE, "Slab status is FREE");
         for (int j = 0; j < size_map.get_object_num_per_slab(size_class); j++) {
             // Check if the object is free
             // Synchronization between filtering and user threads
@@ -83,6 +92,7 @@ void Filtering::filtering_one_size_class(int size_class) {
                     continue;
                 }
                 hotness = safe::RemotablePointer::get_hotness_byte(pointer_content);
+                DEBUG_ASSERT(hotness <= 0xFFULL, "Hotness byte overflow");
                 obj_addr = reinterpret_cast<void*>((pointer_content & safe::RemotablePointer::address_mask) | safe::RemotablePointer::address_prefix);
                 DEBUG_ASSERT(obj_addr == object_addr, "Object address inconsistent");
                 break;
@@ -99,6 +109,7 @@ void Filtering::filtering_one_size_class(int size_class) {
                     hot_buffer_[size_class] = nullptr;
                     hot_buffer_next_pos_[size_class] = 0;
                 }
+
                 if (hot_buffer_[size_class] == nullptr) {
                     hot_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
                     hot_buffer_[size_class]->set_stat(SlabStatus::HOT);
@@ -151,8 +162,14 @@ void Filtering::filtering_one_size_class(int size_class) {
             }
         }
 
+
+        filtered_slab_count.fetch_add(slab->get_num_pages());
         // Return slab to pageheap
         l_pageheap->release_slab(slab);
+        if (filtered_slab_count.load() % 50000 == 0) {
+            common::info("Filtered %lu pages", filtered_slab_count.load());
+            global_slab_cache.report_statistics();
+        }
     }
 }
 
@@ -163,10 +180,12 @@ void Filtering::filtering_execute(uint64_t interval_us) {
         // Iterate all size classes from large to small
         for (int i = size_map.get_size_class_num() - 1; i >= 0; i--) {
             filtering_instance->filtering_one_size_class(i);
+            if (filtering_termination) {
+                return;
+            }
         }
-
         // Sleep for interval_us
-        usleep(interval_us);
+        // usleep(interval_us);
     }
 }
 

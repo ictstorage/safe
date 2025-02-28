@@ -119,7 +119,7 @@ void ThreadSlabCache::deallocate_object(uint32_t size_class, void *ptr) {
         } else {
             // The first slot, back to the initial state
             last_positions_[size_class].last_slab = nullptr;
-            last_positions_[size_class].slot_idx = 0xFFFFFFFF;
+            last_positions_[size_class].slot_idx = 0xFFFFFFFFULL;
         }
     } else {
         last_positions_[size_class].slot_idx = slot_idx - 1;

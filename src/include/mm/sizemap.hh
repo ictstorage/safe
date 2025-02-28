@@ -1,6 +1,7 @@
 #ifndef SIZEMAP_HH
 #define SIZEMAP_HH
 
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/page.hh"
 #include <cstdint>
@@ -68,7 +69,6 @@ public:
             }
             s_ = size_class_to_size_[i] / 8 + 1;
         }
-        common::debug("SizeMap: size_class_num: %d", size_class_num_);
     };
     ~SizeMap() {};
 
@@ -76,6 +76,7 @@ public:
         return size_class_num_;
     };
     int get_size_class(uint32_t size) const {
+        DEBUG_ASSERT(size <= max_small_object_size_, "Mid object should not call this function");
         return size_to_size_class_[(size + 7) / 8];
     };
 

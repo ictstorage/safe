@@ -70,7 +70,7 @@ public:
 private:
     struct LastPosition {
         common::LinkedListNode<Slab*> *last_slab = nullptr; // last slab used for allocation
-        uint32_t slot_idx = 0xFFFFFFFF; // last slot index used for allocation
+        uint32_t slot_idx = 0xFFFFFFFFULL; // last slot index used for allocation
     };
 
     // small slab lists

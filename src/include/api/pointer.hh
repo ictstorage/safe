@@ -2,7 +2,6 @@
 #define REMOTABLE_POINTER_HH
 
 #include "common/debug_assert.hh"
-#include "common/debug_info.hh"
 #include "common/macros.hh"
 #include <atomic>
 #include <cstdint>

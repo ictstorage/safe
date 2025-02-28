@@ -58,6 +58,7 @@ public:
                 delete bitmap;
             }
             bitmap = nullptr;
+            object_slot_num_per_slab_ = 0;
         }
     }
 
@@ -65,10 +66,9 @@ public:
         DEBUG_ASSERT(num_pages <= size_map.class_to_pages(size_map.get_size_class_num() - 1), "Slab should contain mid object");
         DEBUG_ASSERT(num_pages == size_map.class_to_pages(size_class), "Slab size is not correct");
         size_class_ = size_class;
-        if (bitmap != nullptr) {
-            delete bitmap;
-        }
+        DEBUG_ASSERT(bitmap == nullptr, "Bitmap should be nullptr");
         object_slot_num_per_slab_ = size_map.get_object_num_per_slab(size_class);
+        DEBUG_ASSERT(object_slot_num_per_slab_ != 0, "Object slot num per slab is 0");
         bitmap = new common::BitMap(object_slot_num_per_slab_);
         is_mid_object_ = false;
     }
