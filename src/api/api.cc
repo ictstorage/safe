@@ -1,5 +1,6 @@
 #include "api/api.hh"
 #include "api/pointer.hh"
+#include "common/debug_assert.hh"
 #include "mm/filtering.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
@@ -31,9 +32,14 @@ void safe_init(int argc, char **argv) {
 }
 
 void safe_exit() {
+    mm::Filtering::terminate();
+
+    for (auto &t : filtering_threads) {
+        t.join();
+    }
+
     delete config;
     delete mm::l_pageheap;
-
 }
 
 size_t safe_get_capacity() {
@@ -42,7 +48,13 @@ size_t safe_get_capacity() {
 }
 
 RemotablePointer *salloc(size_t size) {
+    // TODO: Allocate objects larger than 256KiB
+    if (size > mm::size_map.class_to_size(mm::size_map.get_size_class_num() - 1)) {
+        DEBUG_PANIC("Object size larger than 256KiB");
+        common::error("Object size larger than 256KiB");
+    }
     uint32_t size_class = mm::size_map.get_size_class(size);
+    DEBUG_ASSERT(size_class < mm::size_map.get_size_class_num(), "Size class out of range");
     auto start= std::chrono::system_clock::now();
     while(true){
         void *obj = mm::l_thread_slab_cache->allocate_object(size_class);

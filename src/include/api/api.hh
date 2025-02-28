@@ -9,6 +9,10 @@ namespace safe {
 // Start background threads.
 void safe_init(int argc, char **argv);
 
+// Destroy safe runtime.
+// Stop background threads.
+void safe_exit();
+
 // Get the capacity of memory pool.
 size_t safe_get_capacity();
 

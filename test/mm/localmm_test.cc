@@ -6,18 +6,21 @@
 // Check if the object is the same as the original object
 //
 // 2.
+// TODO:
 // Report the slab in the global slab list every 5 seconds
 //
 
 
 #include "api/api.hh"
 #include "common/debug_info.hh"
-#include "mm/mm.hh"
+#include "mm/thread_slab_cache.hh"
 #include "safe_config.hh"
+#include "mm/mm.hh"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <random>
 #include <sys/types.h>
@@ -33,8 +36,7 @@ std::uniform_int_distribution<uint64_t> *dist;
 // 30% object 64B-1KB
 // 10% object 1KB-8KB
 // 5% object 8KB-64KB
-// 4% object 64KB-256KB
-// 1% object 256KB-1MB
+// 5% object 64KB-256KB
 size_t random_object_size_generation() {
     int r =  (*dist)(*gen)% 100;
     if (r < 50) {
@@ -45,26 +47,35 @@ size_t random_object_size_generation() {
         return 1024 + (*dist)(*gen) % 7168;
     } else if (r < 95) {
         return 8192 + (*dist)(*gen) % 57344;
-    } else if (r < 99) {
-        return 65536 + (*dist)(*gen) % 196608;
     } else {
-        return 262144 + (*dist)(*gen) % 786432;
+        return 65536 + (*dist)(*gen) % 196608;
     }
+    // else {
+    //     return 262144 + (*dist)(*gen) % 786432;
+    // }
 }
 
 void test_func() {
     // Get current thread ID
     auto tid = std::this_thread::get_id();
     common::info("Thread %lu start", tid);
+
+    safe::safe_mutator_register();
+
     // Allocate or reference objects randomly
     // Until the memory usage reaches the 80% of the capacity
     std::vector<safe::RemotablePointer*> objects;
-    while (memory_usage.load() < (cap * 8) / 10) {
+    uint64_t dereference_count = 0;
+    while (true) {
         // Randomly allocate or reference objects
-        if ((*dist)(*gen) % 10 == 0) {
+        if ((*dist)(*gen) % 10 == 0 && memory_usage.load() < (cap * 8) / 10) {
             // Allocate an object
             auto size = random_object_size_generation();
             auto obj = safe::salloc(size);
+            if (obj == nullptr) {
+                common::error("Object allocation failed");
+                return;
+            }
             // Set object content to the RemotablePointer address
             auto ptr = obj->dereference();
             uint64_t content = reinterpret_cast<uint64_t>(obj);
@@ -90,8 +101,14 @@ void test_func() {
                 common::error("Object value is not the RemotablePointer address");
                 return;
             }
+            obj->cancel_dereference();
+            dereference_count++;
+            if (dereference_count % 2000000 == 0) {
+                common::info("Thread %lu dereference %lu objects", tid, dereference_count);
+            }
         }
     }
+    common::info("Thread %lu finish", tid);
 }
 
 int main(int argc, char **argv) {
@@ -115,6 +132,9 @@ int main(int argc, char **argv) {
     for (int i = 0; i < threads_num; i++) {
         threads[i].join();
     }
+
+    safe::safe_exit();
+    common::info("Test finish");
 
     return 0;
 
