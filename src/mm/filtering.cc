@@ -50,6 +50,69 @@ void Filtering::filtering_one_size_class(int size_class) {
             common::error("Slab status is FREE, size_class: %d, slab %p", size_class, slab);
         }
         DEBUG_ASSERT(slab->get_stat() != SlabStatus::FREE, "Slab status is FREE");
+        if (size_map.get_object_num_per_slab(size_class) == 1) {
+            void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()));
+            pthread_spin_lock(&safe::reverse_pointer_map_lock);
+            auto _it = safe::reverse_pointer_map.find(object_addr);
+            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            if (_it == safe::reverse_pointer_map.end()) {
+                // Object is free
+                mm::l_pageheap->release_slab(slab);
+                continue;
+            }
+            auto _rp = _it->second;
+            uint64_t _rp_m = 0;
+            uint32_t hotness = 0;
+
+            // RemotablePointer interaction.
+            while (true) {
+                void *obj_addr = 0;
+                uint64_t pointer_content = 0;
+                do {
+                    pointer_content = _rp->load_pointer();
+                    if (pointer_content & safe::RemotablePointer::evicting_mask | pointer_content & safe::RemotablePointer::moving_mask) {
+                        DEBUG_PANIC("M/E bit should not be set");
+                    }
+                } while (pointer_content & safe::RemotablePointer::access_mask);
+
+                // Set M bit
+                _rp_m = pointer_content | safe::RemotablePointer::moving_mask;
+                if (!_rp->cas_pointer(pointer_content, _rp_m)) {
+                    continue;
+                }
+                hotness = safe::RemotablePointer::get_hotness_byte(pointer_content);
+                DEBUG_ASSERT(hotness <= 0xFFULL, "Hotness byte overflow");
+                obj_addr = reinterpret_cast<void*>((pointer_content & safe::RemotablePointer::address_mask) | safe::RemotablePointer::address_prefix);
+                DEBUG_ASSERT(obj_addr == object_addr, "Object address inconsistent");
+                break;
+            }
+            if (hotness) {
+                if (slab->get_stat() != SlabStatus::HOT) {
+                    slab->set_stat(SlabStatus::HOT);
+                }
+            } else {
+                if (slab->get_stat() != SlabStatus::COLD) {
+                    slab->set_stat(SlabStatus::COLD);
+                }
+            }
+            // Set hotness byte
+            auto _rp_new_addr = _rp_m;
+            _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
+            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / hotness_decrease);
+            DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
+            if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
+                common::info("Accessing during moving");
+            }
+
+            global_slab_cache.insert_head_small_object_slab(size_class, slab);
+            filtered_slab_count.fetch_add(slab->get_num_pages());
+            if (filtered_slab_count.load() % 50000 == 0) {
+                common::info("Filtered %lu pages", filtered_slab_count.load());
+                global_slab_cache.report_statistics();
+            }
+            continue;
+        }
+
         for (int j = 0; j < size_map.get_object_num_per_slab(size_class); j++) {
             // Check if the object is free
             // Synchronization between filtering and user threads
@@ -97,7 +160,6 @@ void Filtering::filtering_one_size_class(int size_class) {
                 DEBUG_ASSERT(obj_addr == object_addr, "Object address inconsistent");
                 break;
             }
-
 
             // Moving object to buffer
             uint64_t new_obj_addr = 0;
