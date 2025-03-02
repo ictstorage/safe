@@ -6,7 +6,6 @@
 // Check if the object is the same as the original object
 //
 // 2.
-// TODO:
 // Report the slab in the global slab list every 5 seconds
 //
 
@@ -54,6 +53,18 @@ size_t random_object_size_generation() {
     //     return 262144 + (*dist)(*gen) % 786432;
     // }
 }
+uint64_t random_idx_generation(uint64_t limit) {
+    // Generate 90% idx less than limit / 10
+    // 10% idx more than limit / 10
+    if (limit < 20) {
+        return limit - 1;
+    }
+    uint64_t branch = (*dist)(*gen) % 99;
+    if (branch < 90) {
+        return (*dist)(*gen) % (limit / 10 - 1);
+    }
+    return (*dist)(*gen) % (limit - 1);
+}
 
 void test_func() {
     // Get current thread ID
@@ -88,7 +99,9 @@ void test_func() {
                 continue;
             }
             // Reference an object
-            auto idx = (*dist)(*gen) % objects.size();
+            // auto idx = (*dist)(*gen) % objects.size();
+            auto limit = objects.size();
+            auto idx = random_idx_generation(limit);
             auto obj = objects[idx];
             if (obj == nullptr) {
                 common::error("Object is nullptr");
