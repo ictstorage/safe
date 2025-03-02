@@ -71,7 +71,6 @@ public:
     void push_back_slabs(common::LinkedList<mm::Slab *> &slabs) {
         while (!slabs.empty()) {
             auto slab = slabs.pop_front();
-            slab->set_slab_unfiltered();
             DEBUG_ASSERT(slab->get_stat() == SlabStatus::THREAD_LOCAL, "Slab status is not THREAD_LOCAL");
             if (slab->get_num_pages() <= size_map.class_to_pages(size_map.get_size_class_num() - 1)) {
                 // Small object slab

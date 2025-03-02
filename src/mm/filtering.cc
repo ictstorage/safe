@@ -37,24 +37,14 @@ void Filtering::filtering_one_size_class(int size_class) {
         if (slab == nullptr) {
             return;
         }
-        // Check if slab with interval exceeds the threshold
-        // If exceeds, start filtering every objects on the slab
-        // else, filter next size class slab
-        // auto now = std::chrono::system_clock::now();
-        // auto last_filtered_time = slab->get_last_filtered_time();
-        // auto ival = std::chrono::duration_cast<std::chrono::microseconds>(now - last_filtered_time).count();
-        // if (ival <= interval_us_) {
-        //     global_slab_cache.push_back_small_object_slab(size_class, slab);
-        //     return;
-        // }
+
         //  Start filtering
         // 1. For each object in the slab, check if it is free or not
         // 2. Then check if it is hot or cold
         // 3. If hot, insert to the hot buffer
         // 4. If cold, insert to the cold buffer
         //  4.1 If buffer is full, return the slab to global slab list
-        // 5. Update the last filtered time
-        // 6. Return the slab to pageheap
+        // 5. Return the slab to pageheap
         if (slab->get_stat() == SlabStatus::FREE) {
             common::error("Slab status is FREE, size_class: %d, slab %p", size_class, slab);
             DEBUG_PANIC( "Slab status is FREE");
@@ -176,7 +166,6 @@ void Filtering::filtering_one_size_class(int size_class) {
             if (hotness) {
                 if (hot_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
                     // Buffer is full, return slab to global slab list
-                    hot_buffer_[size_class]->set_last_filtered_time(std::chrono::system_clock::now());
                     global_slab_cache.insert_head_small_object_slab(size_class, hot_buffer_[size_class]);
                     hot_buffer_[size_class] = nullptr;
                     hot_buffer_next_pos_[size_class] = 0;
@@ -198,7 +187,6 @@ void Filtering::filtering_one_size_class(int size_class) {
             } else {
                 if (cold_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
                     // Buffer is full, return slab to global slab list
-                    cold_buffer_[size_class]->set_last_filtered_time(std::chrono::system_clock::now());
                     global_slab_cache.insert_head_small_object_slab(size_class, cold_buffer_[size_class]);
                     cold_buffer_[size_class] = nullptr;
                     cold_buffer_next_pos_[size_class] = 0;

@@ -106,21 +106,6 @@ public:
         return ret;
     }
 
-    std::chrono::system_clock::time_point get_last_filtered_time() {
-        return last_filtered_time;
-    }
-
-    void set_last_filtered_time(std::chrono::system_clock::time_point t) {
-        last_filtered_time = t;
-    }
-
-    void set_slab_unfiltered() {
-        DEBUG_ASSERT(bitmap, "Bitmap is nullptr");
-        // Set time to 100s before
-        last_filtered_time = std::chrono::system_clock::now() - std::chrono::seconds(100);
-    }
-
-
 private:
     void *start_addr;
     uint32_t num_pages;
@@ -135,8 +120,6 @@ private:
     // Bitmap for tracking free slots
     // 0 means free, 1 means occupied
     common::BitMap *bitmap;
-    // Set a timepoint default as begin time
-    std::chrono::system_clock::time_point last_filtered_time;
     //=========================================================
 };
 
