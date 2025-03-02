@@ -22,7 +22,16 @@ volatile int filtering_termination = 0;
 std::atomic<uint64_t> filtered_slab_count(0);
 
 void Filtering::filtering_one_size_class(int size_class) {
+    // TODO: If cold slab too less, we need an additional cold slab list
+    uint64_t filtered_pages = 0;
+    uint64_t pages_num = global_slab_cache.hot_slabs_count_[size_class].load();
+    pages_num += global_slab_cache.cold_slabs_count_[size_class].load();
+    pages_num += global_slab_cache.other_slabs_count_[size_class].load();
     while (filtering_termination == 0) {
+        uint32_t hotness_decrease = 255;
+        if (filtered_pages > pages_num / 4) {
+            return;
+        }
         // Pop a slab from the global slab list tail
         auto slab = global_slab_cache.pop_back_small_object_slab(size_class);
         if (slab == nullptr) {
@@ -48,8 +57,10 @@ void Filtering::filtering_one_size_class(int size_class) {
         // 6. Return the slab to pageheap
         if (slab->get_stat() == SlabStatus::FREE) {
             common::error("Slab status is FREE, size_class: %d, slab %p", size_class, slab);
+            DEBUG_PANIC( "Slab status is FREE");
         }
-        DEBUG_ASSERT(slab->get_stat() != SlabStatus::FREE, "Slab status is FREE");
+
+        filtered_pages += slab->get_num_pages();
         if (size_map.get_object_num_per_slab(size_class) == 1) {
             void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()));
             pthread_spin_lock(&safe::reverse_pointer_map_lock);
@@ -107,7 +118,6 @@ void Filtering::filtering_one_size_class(int size_class) {
             global_slab_cache.insert_head_small_object_slab(size_class, slab);
             filtered_slab_count.fetch_add(slab->get_num_pages());
             if (filtered_slab_count.load() % 50000 == 0) {
-                common::info("Filtered %lu pages", filtered_slab_count.load());
                 global_slab_cache.report_statistics();
             }
             continue;
@@ -212,7 +222,7 @@ void Filtering::filtering_one_size_class(int size_class) {
             // Interact with object pointer
             auto _rp_new_addr = new_obj_addr | (_rp_m & ~safe::RemotablePointer::address_mask);
             _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
-            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / 8);
+            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / hotness_decrease);
             DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
@@ -229,7 +239,6 @@ void Filtering::filtering_one_size_class(int size_class) {
         // Return slab to pageheap
         l_pageheap->release_slab(slab);
         if (filtered_slab_count.load() % 50000 == 0) {
-            common::info("Filtered %lu pages", filtered_slab_count.load());
             global_slab_cache.report_statistics();
         }
     }
@@ -245,6 +254,7 @@ void Filtering::filtering_execute(uint64_t interval_us) {
             if (filtering_termination) {
                 return;
             }
+            // common::info("Done size class %d", i);
         }
         // Sleep for interval_us
         // usleep(interval_us);

@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <pthread.h>
-#include <vector>
 
 namespace mm {
 
@@ -38,9 +37,16 @@ public:
         for (int i = 0; i < mid_object_slabs_lists_num_; i++) {
             pthread_spin_init(&mid_object_slab_locks_[i], PTHREAD_PROCESS_PRIVATE);
         }
-        hot_slabs_count_.store(0);
-        cold_slabs_count_.store(0);
-        other_slabs_count_.store(0);
+        // Init hot, cold and other slabs count vectors
+        hot_slabs_count_ = new std::atomic<uint64_t>[size_map.get_size_class_num()];
+        cold_slabs_count_ = new std::atomic<uint64_t>[size_map.get_size_class_num()];
+        other_slabs_count_ = new std::atomic<uint64_t>[size_map.get_size_class_num()];
+        for (uint32_t i = 0; i < size_map.get_size_class_num(); i++) {
+            hot_slabs_count_[i].store(0);
+            cold_slabs_count_[i].store(0);
+            other_slabs_count_[i].store(0);
+        }
+
         common::debug("GlobalSlabCache: size_class_num: %d, mid_object_slabs_lists_num: %d", size_map.get_size_class_num(), mid_object_slabs_lists_num_);
     }
 
@@ -54,6 +60,9 @@ public:
             pthread_spin_destroy(&mid_object_slab_locks_[i]);
         }
         delete[] mid_object_slab_locks_;
+        delete[] hot_slabs_count_;
+        delete[] cold_slabs_count_;
+        delete[] other_slabs_count_;
     }
     DISALLOW_COPY_AND_MOVE(GlobalSlabCache);
 
@@ -71,7 +80,7 @@ public:
                 // printf("Push back slab %p to global slab cache\n", slab);
                 small_object_slab_lists_[size_class].push_back(slab);
                 pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-                update_statistics(slab, 1);
+                update_statistics(slab, size_class, 1);
             } else if (slab->get_num_pages() <= size_map.get_max_mid_object_size() / mm::page_size_) {
                 // Mid object slab
                 auto idx = slab->get_num_pages() - size_map.class_to_pages(size_map.get_size_class_num() - 1);
@@ -92,7 +101,7 @@ public:
         // printf("Insert slab %p to global slab cache\n", slab);
         small_object_slab_lists_[size_class].insert_head(slab);
         pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-        update_statistics(slab, 1);
+        update_statistics(slab, size_class, 1);
     }
 
     // Insert a slab to the global slab list back.
@@ -102,7 +111,7 @@ public:
         // printf("Push back slab %p to global slab cache\n", slab);
         small_object_slab_lists_[size_class].push_back(slab);
         pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-        update_statistics(slab, 1);
+        update_statistics(slab, size_class, 1);
     }
 
     // Pop a slab from the global slab list tail.
@@ -115,7 +124,7 @@ public:
         auto slab = small_object_slab_lists_[size_class].pop_back();
         // printf("Pop back slab %p from global slab cache\n", slab);
         pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-        update_statistics(slab, 0);
+        update_statistics(slab, size_class, 0);
         return slab;
     }
 
@@ -160,33 +169,39 @@ public:
     //     return slab;
     // }
 
-    void update_statistics(Slab *slab, bool add) {
+    void update_statistics(Slab *slab, uint32_t size_class, bool add) {
         if (add) {
             if (slab->get_stat() == SlabStatus::HOT) {
-                hot_slabs_count_.fetch_add(slab->get_num_pages());
+                hot_slabs_count_[size_class].fetch_add(slab->get_num_pages());
             } else if (slab->get_stat() == SlabStatus::COLD) {
-                cold_slabs_count_.fetch_add(slab->get_num_pages());
+                cold_slabs_count_[size_class].fetch_add(slab->get_num_pages());
             } else {
-                other_slabs_count_.fetch_add(slab->get_num_pages());
+                other_slabs_count_[size_class].fetch_add(slab->get_num_pages());
             }
         } else {
             if (slab->get_stat() == SlabStatus::HOT) {
-                hot_slabs_count_.fetch_sub(slab->get_num_pages());
+                hot_slabs_count_[size_class].fetch_sub(slab->get_num_pages());
             } else if (slab->get_stat() == SlabStatus::COLD) {
-                cold_slabs_count_.fetch_sub(slab->get_num_pages());
+                cold_slabs_count_[size_class].fetch_sub(slab->get_num_pages());
             } else {
-                other_slabs_count_.fetch_sub(slab->get_num_pages());
-                static int count = 0;
-                count++;
-                if (count % 1000 == 0) {
-                    common::info("Remove Slab num_pages: %d", count);
-                }
+                other_slabs_count_[size_class].fetch_sub(slab->get_num_pages());
             }
         }
     }
 
     void report_statistics() {
-        common::info("Hot slabs count: %lu, Cold slabs count: %lu, Other slabs count: %lu", hot_slabs_count_.load(), cold_slabs_count_.load(), other_slabs_count_.load());
+        uint64_t hot_all = 0, cold_all = 0, other_all = 0;
+        for (size_t i = 0; i < size_map.get_size_class_num(); ++i) {
+            uint64_t hot = hot_slabs_count_[i].load();
+            uint64_t cold = cold_slabs_count_[i].load();
+            uint64_t other = other_slabs_count_[i].load();
+            hot_all += hot;
+            cold_all += cold;
+            other_all += other;
+            // common::info("Size class %zu: hot: %lu, cold: %lu, other: %lu", i, hot, cold, other);
+        }
+
+        common::info("Amount: hot: %lu, cold: %lu, other: %lu", hot_all, cold_all, other_all);
     }
 
 
@@ -211,9 +226,9 @@ private:
     uint32_t mid_object_slabs_lists_num_;
     std::vector<common::LinkedList<mm::Slab*>> mid_object_slab_lists_;
     pthread_spinlock_t *mid_object_slab_locks_;
-    std::atomic<uint64_t> hot_slabs_count_;
-    std::atomic<uint64_t> cold_slabs_count_;
-    std::atomic<uint64_t> other_slabs_count_;
+    std::atomic<uint64_t> *hot_slabs_count_;
+    std::atomic<uint64_t> *cold_slabs_count_;
+    std::atomic<uint64_t> *other_slabs_count_;
 };
 
 extern GlobalSlabCache global_slab_cache;
