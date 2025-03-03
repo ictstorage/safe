@@ -1,9 +1,7 @@
 #ifndef DEBUG_ASSERT_HH
 #define DEBUG_ASSERT_HH
 
-#ifndef NDEBUG
 #include <iostream>
-#endif
 
 #include <cstdlib>
 
