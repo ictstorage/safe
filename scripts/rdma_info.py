@@ -42,6 +42,12 @@ def filter_show_gids_output(device):
     except subprocess.CalledProcessError:
         return device_info
 
+    # 再加入远端设备的ip list到device_info中
+    ips = ["10.0.0.35", "10.0.0.36"]
+    # 为每个设备信息添加远程IP列表
+    for dev in device_info:
+        dev["remote_ips"] = ips
+
     return device_info
 
 def main():
@@ -58,6 +64,11 @@ def main():
 
         # 打印JSON格式输出到控制台
         print(json.dumps(device_info, indent=4))
+
+        # 将JSON格式输出写入文件
+        # 如果rdma_config.json文件已经存在，将会被覆盖
+        with open("rdma_config.json", "w") as f:
+            json.dump(device_info, f, indent=4)
 
     except Exception as e:
         print(f"Error: {str(e)}")
