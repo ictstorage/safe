@@ -2,6 +2,7 @@
 #define __NET_RESOURCE_HH__
 
 #include "common/macros.hh"
+#include "net/rc.hh"
 #include <string>
 #include <infiniband/verbs.h>
 #include <vector>
@@ -10,6 +11,7 @@
 namespace net {
 
 class GlobalNetResource {
+friend class ThreadLocalNetResource;
 public:
   GlobalNetResource(std::string device_name, int ib_port, int gid_idx,
                     std::vector<std::string> remote_ips)
@@ -23,6 +25,15 @@ public:
 
     std::vector<std::string> remote_ips;
 
+    ibv_gid get_gid() { return *gid; }
+    ibv_port_attr get_port_attr() { return *port_attr; }
+    int get_ib_port() { return ib_port; }
+    int get_gid_idx() { return gid_idx; }
+
+    std::string toString();
+    // This connection will be used to exchange QP information with remote node
+    volatile ReliableConnection *first_connection = nullptr;
+
 private:
     std::string device_name;
     int ib_port;
@@ -32,6 +43,7 @@ private:
     ibv_pd *pd = nullptr;
     ibv_gid *gid = nullptr;
     ibv_port_attr *port_attr = nullptr;
+    ibv_device_attr *dev_attr = nullptr;
 
 };
 
@@ -46,6 +58,7 @@ public:
 private:
     std::vector<ibv_mr *> mr_list;
 
+    // CQ shared by all QPs in the same thread
     ibv_cq *send_cq;
     ibv_cq *recv_cq;
 };

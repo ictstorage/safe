@@ -1,0 +1,55 @@
+#ifndef __RC_HH__
+#define __RC_HH__
+
+#include "common/macros.hh"
+#include <cstdint>
+#include <infiniband/verbs.h>
+#include <sys/types.h>
+
+namespace net {
+
+class ReliableConnection {
+public:
+  // If remote_id is -1, the connection is a server and wait for client to
+  // connect.
+  // Use existing ReliableConnection to create a new one if existing_rc is not
+  // nullptr.
+  ReliableConnection(uint32_t max_send_wr, uint32_t max_recv_wr,
+                     uint32_t max_send_sge, uint32_t max_recv_sge, ibv_pd *pd,
+                     ibv_cq *send_cq, ibv_cq *recv_cq, int remote_node_id,
+                     ReliableConnection *existing_rc = nullptr,
+                     int remote_port = 7425);
+  ~ReliableConnection() {
+    ibv_dereg_mr(send_mr);
+    ibv_dereg_mr(recv_mr);
+    ibv_destroy_qp(qp);
+    free(send_buf);
+    free(recv_buf);
+  }
+  DISALLOW_COPY_AND_MOVE(ReliableConnection);
+
+private:
+  ibv_qp *qp;
+  uint32_t max_send_wr;
+  uint32_t max_recv_wr;
+  uint32_t max_send_sge;
+  uint32_t max_recv_sge;
+
+  // CQ shared by all QPs in the same thread
+  ibv_cq *send_cq;
+  ibv_cq *recv_cq;
+
+  // Buffer for RPC
+  void *send_buf;
+  ibv_mr *send_mr;
+  void *recv_buf;
+  ibv_mr *recv_mr;
+
+  // Remote Server Information
+  int remote_node_id;
+  int remote_port;
+};
+
+} // namespace net
+
+#endif // __RC_HH__

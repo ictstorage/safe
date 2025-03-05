@@ -69,13 +69,6 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
     }
 
     g_net_res = new GlobalNetResource(rdma_device, std::stoi(port), std::stoi(gid_index), remote_ips_from_json);
-    // Print the extracted fields from g_net_res
-    common::info("rdma_device: %s", g_net_res->device_name.c_str());
-    common::info("port: %d", g_net_res->ib_port);
-    common::info("gid_index: %d", g_net_res->gid_idx);
-    for (auto &ip : g_net_res->remote_ips) {
-        common::info("remote_ip: %s", ip.c_str());
-    }
 
     // Create RDMA context
     ibv_device **dev_list;
@@ -112,9 +105,39 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
         common::error("Failed to query GID");
         std::exit(1);
     }
+
+    // Get device attributes
+    g_net_res->dev_attr = new ibv_device_attr();
+    if (ibv_query_device(g_net_res->ctx, g_net_res->dev_attr) != 0) {
+        common::error("Failed to query device attributes");
+        std::exit(1);
+    }
+    // Print device attributes
+    std::cout << g_net_res->toString() << std::endl;
+
     return 0;
 }
 
+std::string GlobalNetResource::toString() {
+    std::string res = "device_name: " + device_name + "\n";
+    res += "ib_port: " + std::to_string(ib_port) + "\n";
+    res += "gid_idx: " + std::to_string(gid_idx) + "\n";
+    for (auto &ip : remote_ips) {
+        res += "remote_ip: " + ip + "\n";
+    }
+
+    // Add device attributes
+    res += "max_qp_wr: " + std::to_string(dev_attr->max_qp_wr) + "\n";
+    res += "max_sge: " + std::to_string(dev_attr->max_sge) + "\n";
+    res += "max_cqe: " + std::to_string(dev_attr->max_cqe) + "\n";
+    res += "max_mr: " + std::to_string(dev_attr->max_mr) + "\n";
+    res += "max_pd: " + std::to_string(dev_attr->max_pd) + "\n";
+    res += "max_qp: " + std::to_string(dev_attr->max_qp) + "\n";
+    res += "max_srq: " + std::to_string(dev_attr->max_srq) + "\n";
+    res += "max_cq: " + std::to_string(dev_attr->max_cq) + "\n";
+    res += "max_mr_size: " + std::to_string(dev_attr->max_mr_size) + "\n";
+    return res;
+}
 void GlobalNetResource::g_destroy() {
     if (g_net_res != nullptr) {
         if (g_net_res->gid != nullptr) {
@@ -129,9 +152,25 @@ void GlobalNetResource::g_destroy() {
         if (g_net_res->ctx != nullptr) {
             ibv_close_device(g_net_res->ctx);
         }
+        if (g_net_res->dev_attr != nullptr) {
+            delete g_net_res->dev_attr;
+        }
         delete g_net_res;
     }
 }
 
+ThreadLocalNetResource::ThreadLocalNetResource() {
+    // Create completion queues
+    send_cq = ibv_create_cq(g_net_res->ctx, 1000, nullptr, nullptr, 0);
+    if (send_cq == nullptr) {
+        common::error("Failed to create send completion queue");
+        std::exit(1);
+    }
+    recv_cq = ibv_create_cq(g_net_res->ctx, 1000, nullptr, nullptr, 0);
+    if (recv_cq == nullptr) {
+        common::error("Failed to create receive completion queue");
+        std::exit(1);
+    }
+}
 
 } // namespace net
