@@ -9,6 +9,12 @@
 
 namespace net {
 
+struct QPConnectInfo {
+    uint32_t qp_num;
+    uint16_t lid;
+    ibv_gid gid;
+}__attribute__((packed));
+
 class ReliableConnection {
 public:
   // If server_ip is "", the connection is a server and wait for client to
@@ -29,8 +35,6 @@ public:
   DISALLOW_COPY_AND_MOVE(ReliableConnection);
 
     ibv_qp *get_qp() { return qp; }
-    ibv_cq *get_send_cq() { return send_cq; }
-    ibv_cq *get_recv_cq() { return recv_cq; }
     void *get_send_buf() { return send_buf; }
     ibv_mr *get_send_mr() { return send_mr; }
     void *get_recv_buf() { return recv_buf; }
@@ -45,6 +49,7 @@ private:
   uint32_t max_recv_sge;
 
   // CQ shared by all QPs in the same thread
+  // Get from ThreadLocalNetResource
   ibv_cq *send_cq;
   ibv_cq *recv_cq;
 

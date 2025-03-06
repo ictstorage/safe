@@ -24,6 +24,11 @@ foreach(TEST_SOURCE ${TEST_SOURCES})
     target_link_libraries(${TEST_NAME} ${PROJECT_NAME} pthread ibverbs)
 endforeach()
 
+# Add mn_runtime executable file
+add_executable(mn_runtime src/mn/mn_runtime.cc)
+set_target_properties(mn_runtime PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/mn)
+target_link_libraries(mn_runtime ${PROJECT_NAME} pthread ibverbs)
+
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()

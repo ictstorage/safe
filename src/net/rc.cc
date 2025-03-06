@@ -12,13 +12,6 @@
 #include <arpa/inet.h>
 
 namespace net {
-
-struct QPConnectInfo {
-    uint32_t qp_num;
-    uint16_t lid;
-    ibv_gid gid;
-}__attribute__((packed));
-
 static void send_all(int sockfd, const void* buffer, size_t length) {
     const char* ptr = static_cast<const char*>(buffer);
     size_t bytes_sent = 0;

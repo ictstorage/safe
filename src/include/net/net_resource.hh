@@ -1,6 +1,7 @@
 #ifndef __NET_RESOURCE_HH__
 #define __NET_RESOURCE_HH__
 
+#include "common/debug_info.hh"
 #include "common/macros.hh"
 #include "net/rc.hh"
 #include <cstdint>
@@ -38,6 +39,9 @@ public:
     // This connection will be used to exchange QP information with remote node
     volatile ReliableConnection *first_connection = nullptr;
 
+    int send_wr_depth = 4096;
+    int recv_wr_depth = 4096;
+    int sge_num = 16;
     int cqe_num = 4096;
 
 private:
@@ -57,13 +61,27 @@ extern GlobalNetResource *g_net_res;
 
 class ThreadLocalNetResource {
 public:
-    ThreadLocalNetResource();
+    ThreadLocalNetResource() {
+        mr_list.clear();
+        send_cq = ibv_create_cq(g_net_res->get_ctx(),
+        g_net_res->cqe_num, nullptr, nullptr, 0);
+        if (send_cq == nullptr) {
+            common::error("Failed to create send completion queue");
+            std::exit(1);
+        }
+
+        recv_cq = ibv_create_cq(g_net_res->get_ctx(),
+        g_net_res->cqe_num, nullptr, nullptr, 0);
+        if (recv_cq == nullptr) {
+            common::error("Failed to create receive completion queue");
+            std::exit(1);
+        }
+    }
     ~ThreadLocalNetResource();
     DISALLOW_COPY_AND_MOVE(ThreadLocalNetResource);
 
     volatile uint64_t next_wr_id = 0;
 
-private:
     std::vector<ibv_mr *> mr_list;
 
     // CQ shared by all QPs in the same thread
