@@ -1,15 +1,17 @@
 #include <cstring>
+#include <infiniband/verbs.h>
 #include <iostream>
+#include "common/debug_info.hh"
 #include "net/net_resource.hh"
 #include "net/rc.hh"
 
 int server() {
     net::tl_net_res = new net::ThreadLocalNetResource();
     ibv_device_attr attr = net::g_net_res->get_device_attr();
-    auto max_send_wr = attr.max_qp_wr / 2;
-    auto max_recv_wr = attr.max_qp_wr / 2;
-    auto max_send_sge = attr.max_sge;
-    auto max_recv_sge = attr.max_sge;
+    auto max_send_wr = 4096;
+    auto max_recv_wr = 4096;
+    auto max_send_sge = 16;
+    auto max_recv_sge = 16;
     auto cq = ibv_create_cq(net::g_net_res->get_ctx(), 1000, nullptr, nullptr, 0);
     if (cq == nullptr) {
         std::cerr << "Failed to create send completion queue" << std::endl;
@@ -48,9 +50,10 @@ int server() {
         // wait for the receive completion
         ibv_wc wc;
         while (true) {
-            while(ibv_poll_cq(cq, 1, &wc));
+            memset(&wc, 0, sizeof(wc));
+            while(ibv_poll_cq(cq, 1, &wc) == 0);
             if (wc.status != IBV_WC_SUCCESS) {
-                std::cerr << "Failed to receive message" << std::endl;
+                std::cerr << "Failed to receive message, wc status: " << ibv_wc_status_str(wc.status) << std::endl;
                 std::exit(1);
             }
             if (wc.opcode == IBV_WC_RECV) {
@@ -131,7 +134,8 @@ void test_1(){
 
     std::string server_ip = net::g_net_res->remote_ips[0];
 
-    net::ReliableConnection rc(max_send_wr, max_recv_wr, max_send_sge, max_recv_sge, net::g_net_res->get_pd(), send_cq, recv_cq, "");
+    common::info("Server IP: %s", server_ip.c_str());
+    net::ReliableConnection rc(max_send_wr, max_recv_wr, max_send_sge, max_recv_sge, net::g_net_res->get_pd(), send_cq, recv_cq, server_ip);
 
     // Use rc to do rdma send-recv
     void *send_buf = rc.get_send_buf();
@@ -187,8 +191,9 @@ void test_1(){
 
         // Poll for completion
         ibv_wc wc;
+        memset(&wc, 0, sizeof(wc));
         while (true) {
-            while(ibv_poll_cq(send_cq, 1, &wc));
+            while(ibv_poll_cq(send_cq, 1, &wc) == 0);
             if (wc.status != IBV_WC_SUCCESS) {
                 std::cerr << "Failed to send message" << std::endl;
                 std::exit(1);
@@ -203,7 +208,7 @@ void test_1(){
         }
         // wait for the receive completion
         while (true) {
-            while(ibv_poll_cq(recv_cq, 1, &wc));
+            while(ibv_poll_cq(recv_cq, 1, &wc) == 0);
             if (wc.status != IBV_WC_SUCCESS) {
                 std::cerr << "Failed to receive message" << std::endl;
                 std::exit(1);
