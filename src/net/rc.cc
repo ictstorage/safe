@@ -52,11 +52,10 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
                                        uint32_t max_send_sge,
                                        uint32_t max_recv_sge, ibv_pd *pd,
                                        ibv_cq *send_cq, ibv_cq *recv_cq,
-                                       int remote_node_id, ReliableConnection *existing_rc,
-                                       int remote_port)
+                                       std::string server_ip, int remote_port)
     : max_send_wr(max_send_wr), max_recv_wr(max_recv_wr),
       max_send_sge(max_send_sge), max_recv_sge(max_recv_sge), send_cq(send_cq),
-      recv_cq(recv_cq), remote_node_id(remote_node_id),
+      recv_cq(recv_cq), server_ip(server_ip),
       remote_port(remote_port) {
     // Create a QP
     ibv_qp_init_attr qp_init_attr;
@@ -78,14 +77,14 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     // Register memory region for send buffer and recv buffer
     int mr_flags = IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ;
     send_buf = malloc(max_send_wr * sizeof(ibv_send_wr));
-    send_mr = ibv_reg_mr(pd, send_buf, max_send_wr * sizeof(ibv_send_wr), mr_flags);
+    send_mr = ibv_reg_mr(pd, send_buf, buffer_size, mr_flags);
     if (send_mr == nullptr) {
         common::error("Failed to register memory region for send buffer");
         exit(1);
     }
 
     recv_buf = malloc(max_recv_wr * sizeof(ibv_recv_wr));
-    recv_mr = ibv_reg_mr(pd, recv_buf, max_recv_wr * sizeof(ibv_recv_wr), mr_flags);
+    recv_mr = ibv_reg_mr(pd, recv_buf, buffer_size, mr_flags);
     if (recv_mr == nullptr) {
         common::error("Failed to register memory region for recv buffer");
         exit(1);
@@ -99,7 +98,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     local_qp_info.lid = g_net_res->get_port_attr().lid;
     local_qp_info.gid = g_net_res->get_gid();
     memset(&remote_qp_info, 0, sizeof(remote_qp_info));
-    if (existing_rc) {
+    if (g_net_res->first_connection != nullptr) {
         // Via existing ReliableConnection
         // Use RDMA two-sided connection to exchange QP information
         DEBUG_PANIC("Not implemented");
@@ -108,8 +107,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     } else {
         // Via socket
         int conn_fd = -1;
-        std::string remote_ip = "";
-        if (remote_node_id == -1) {
+        if (server_ip == "") {
             // Server
             // Wait for client to connect
             struct sockaddr_in server_addr;
@@ -153,7 +151,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
             bzero(&server_addr, sizeof(server_addr));
             server_addr.sin_family = AF_INET;
             server_addr.sin_port = htons(remote_port);
-            server_addr.sin_addr.s_addr = inet_addr(remote_ip.c_str());
+            server_addr.sin_addr.s_addr = inet_addr(server_ip.c_str());
 
             conn_fd = socket(AF_INET, SOCK_STREAM, 0);
             if (conn_fd < 0) {
@@ -169,7 +167,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
 
         int write_bytes = 0, read_bytes = 0;
 
-        if (remote_node_id == -1) {
+        if (server_ip == "") {
             // Server
             // Send local QP information to client
             send_all(conn_fd, &local_qp_info, sizeof(local_qp_info));

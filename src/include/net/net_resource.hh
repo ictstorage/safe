@@ -3,6 +3,7 @@
 
 #include "common/macros.hh"
 #include "net/rc.hh"
+#include <cstdint>
 #include <string>
 #include <infiniband/verbs.h>
 #include <vector>
@@ -25,14 +26,19 @@ public:
 
     std::vector<std::string> remote_ips;
 
+    ibv_context *get_ctx() { return ctx; }
+    ibv_pd *get_pd() { return pd; }
     ibv_gid get_gid() { return *gid; }
     ibv_port_attr get_port_attr() { return *port_attr; }
     int get_ib_port() { return ib_port; }
     int get_gid_idx() { return gid_idx; }
+    ibv_device_attr get_device_attr() { return *dev_attr; }
 
     std::string toString();
     // This connection will be used to exchange QP information with remote node
     volatile ReliableConnection *first_connection = nullptr;
+
+    int cqe_num = 4096;
 
 private:
     std::string device_name;
@@ -54,6 +60,8 @@ public:
     ThreadLocalNetResource();
     ~ThreadLocalNetResource();
     DISALLOW_COPY_AND_MOVE(ThreadLocalNetResource);
+
+    volatile uint64_t next_wr_id = 0;
 
 private:
     std::vector<ibv_mr *> mr_list;
