@@ -3,30 +3,43 @@
 #include "net/net_resource.hh"
 #include "net/rc.hh"
 
-MNReply task_execute(MNTask task) {
+void mn_rutime_destroy() {
+    // TODO: RC destroy
+    delete net::tl_net_res;
+    net::GlobalNetResource::g_destroy();
+}
+
+MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
+    MNReply reply{MNTaskType::Empty, 0};
     switch (task.task_type) {
         case MNTaskType::RegisterMemory:
             common::info("RegisterMemory: %lu", task.register_memory_size);
             break;
-        case MNTaskType::QPConnect:
-            // TODO: Connect QPs with first_rc
-            common::info("QPConnect: qp_num: %u, lid: %u, gid: %u", task.info.qp_num, task.info.lid, task.info.gid);
+        case MNTaskType::QPConnect: {
+            common::info("QPConnect");
+            net::ReliableConnection new_rc(net::g_net_res->send_wr_depth,
+                net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
+                net::g_net_res->sge_num, net::g_net_res->get_pd(),
+                net::tl_net_res->send_cq, net::tl_net_res->recv_cq, task.info, cur_rc);
+
+            reply.task_type = MNTaskType::Empty; // No reply, replied in new_connect
             break;
+        }
         case MNTaskType::Exit:
             common::info("Exit");
+            mn_rutime_destroy();
+            exit(0);
             break;
         default:
             common::error("Unknown task type");
             break;
     }
-    return MNReply{MNTaskType::Empty, 0};
+    return reply;
 }
 
 
 int main() {
 	common::info("Start MN runtime");
-    // TODO: PageHeap Init
-
     if (net::GlobalNetResource::g_init() != 0) {
         common::error("Failed to initialize RDMA (g_init)");
         return -1;
@@ -51,6 +64,7 @@ int main() {
     recv_sge.lkey = first_rc.get_recv_mr()->lkey;
 
     recv_wr.wr_id = net::tl_net_res->next_wr_id++;
+    net::tl_net_res->wrid_to_rc[recv_wr.wr_id] = &first_rc;
     recv_wr.sg_list = &recv_sge;
     recv_wr.num_sge = 1;
 
@@ -73,8 +87,12 @@ int main() {
             std::exit(1);
         }
 
-        // TODO: change rc based on wc
-        net::ReliableConnection *cur_rc = nullptr;
+        net::ReliableConnection *cur_rc = net::tl_net_res->wrid_to_rc[wc.wr_id];
+        net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+        if (cur_rc == nullptr) {
+            std::cerr << "Failed to find ReliableConnection" << std::endl;
+            std::exit(1);
+        }
         // Add a recv request
         ibv_sge recv_sge;
         ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
@@ -87,6 +105,7 @@ int main() {
         recv_sge.lkey = cur_rc->get_recv_mr()->lkey;
 
         recv_wr.wr_id = net::tl_net_res->next_wr_id++;
+        net::tl_net_res->wrid_to_rc[recv_wr.wr_id] = cur_rc;
         recv_wr.sg_list = &recv_sge;
         recv_wr.num_sge = 1;
 
@@ -97,7 +116,7 @@ int main() {
 
         // Convert the received data to struct MNTask
         MNTask task = *(MNTask *)cur_rc->get_recv_buf();
-        auto reply = task_execute(task);
+        auto reply = task_execute(task, cur_rc);
         if (reply.task_type == MNTaskType::Empty) {
             continue;
         }
@@ -115,6 +134,7 @@ int main() {
         send_sge.lkey = cur_rc->get_send_mr()->lkey;
 
         send_wr.wr_id = net::tl_net_res->next_wr_id++;
+        net::tl_net_res->wrid_to_rc[send_wr.wr_id] = cur_rc;
         send_wr.sg_list = &send_sge;
         send_wr.num_sge = 1;
         send_wr.opcode = IBV_WR_SEND;
@@ -127,6 +147,7 @@ int main() {
 
         // Poll for completion
         while(ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc) == 0);
+        net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
         if (wc.status != IBV_WC_SUCCESS) {
             std::cerr << "Failed to send message" << std::endl;
             std::exit(1);

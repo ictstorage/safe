@@ -1,6 +1,9 @@
 #include <cstring>
 #include <infiniband/verbs.h>
 #include <iostream>
+#include <thread>
+#include <unistd.h>
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "net/net_resource.hh"
 #include "net/rc.hh"
@@ -50,7 +53,6 @@ int server() {
         // wait for the receive completion
         ibv_wc wc;
         while (true) {
-            memset(&wc, 0, sizeof(wc));
             while(ibv_poll_cq(cq, 1, &wc) == 0);
             if (wc.status != IBV_WC_SUCCESS) {
                 std::cerr << "Failed to receive message, wc status: " << ibv_wc_status_str(wc.status) << std::endl;
@@ -224,10 +226,14 @@ void test_1(){
     }
 }
 
-// // TEST #2: Use existing ReliableConnection to create a new one
-// {
-
-// }
+// TEST #2: Use existing ReliableConnection to create a new one
+void test_2(){
+    DEBUG_ASSERT(net::tl_net_res == nullptr, "tl_net_res is not nullptr");
+    net::tl_net_res = new net::ThreadLocalNetResource();
+    net::ReliableConnection *ex_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection);
+    net::ReliableConnection rc(4096, 4096, 16, 16, net::g_net_res->get_pd(),
+    net::tl_net_res->send_cq, net::tl_net_res->recv_cq, ex_rc);
+}
 
 // // TEST #3: Multi-thread ReliableConnection creation
 // {
@@ -246,12 +252,22 @@ int main(int argc, char **argv) {
     int if_server = argv[2] ? std::stoi(argv[2]) : 0;
 
     if (if_server == 1) {
-        server();
+        if (test_no == 1) {
+            server();
+        } else { // Test #2 need to use mn_runtime as server.
+            std::cerr << "Invalid test number" << std::endl;
+        }
     } else {
         if (test_no == 1) {
             test_1();
         } else if (test_no == 2) {
-            // test_2();
+            net::tl_net_res = new net::ThreadLocalNetResource();
+            std::string server_ip = net::g_net_res->remote_ips[0];
+            net::ReliableConnection rc(4096, 4096, 16, 16, net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, server_ip);
+            DEBUG_ASSERT(net::g_net_res->first_connection, "first_connection is nullptr");
+            std::thread t(test_2);
+
+            t.join();
         } else if (test_no == 3) {
             // test_3();
         } else {

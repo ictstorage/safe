@@ -172,5 +172,10 @@ ThreadLocalNetResource::ThreadLocalNetResource() {
         std::exit(1);
     }
 }
+ThreadLocalNetResource::~ThreadLocalNetResource() {
+    // release cqs
+    ibv_destroy_cq(send_cq);
+    ibv_destroy_cq(recv_cq);
+}
 
 } // namespace net

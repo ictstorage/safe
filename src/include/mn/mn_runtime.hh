@@ -22,8 +22,10 @@ struct MNTask {
 struct MNReply {
     MNTaskType task_type;
     union {
-        void *remote_addr;
+        uint64_t remote_addr;
+        net::QPConnectInfo info;
     };
 };
+
 
 #endif
