@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <infiniband/verbs.h>
+#include <unordered_map>
 #include <vector>
 
 
@@ -61,32 +62,18 @@ extern GlobalNetResource *g_net_res;
 
 class ThreadLocalNetResource {
 public:
-    ThreadLocalNetResource() {
-        mr_list.clear();
-        send_cq = ibv_create_cq(g_net_res->get_ctx(),
-        g_net_res->cqe_num, nullptr, nullptr, 0);
-        if (send_cq == nullptr) {
-            common::error("Failed to create send completion queue");
-            std::exit(1);
-        }
-
-        recv_cq = ibv_create_cq(g_net_res->get_ctx(),
-        g_net_res->cqe_num, nullptr, nullptr, 0);
-        if (recv_cq == nullptr) {
-            common::error("Failed to create receive completion queue");
-            std::exit(1);
-        }
-    }
+    ThreadLocalNetResource();
     ~ThreadLocalNetResource();
     DISALLOW_COPY_AND_MOVE(ThreadLocalNetResource);
 
     volatile uint64_t next_wr_id = 0;
 
-    std::vector<ibv_mr *> mr_list;
-
     // CQ shared by all QPs in the same thread
     ibv_cq *send_cq;
     ibv_cq *recv_cq;
+
+    // Get ReliableConnection of wr by wr_id
+    std::unordered_map<uint64_t, ReliableConnection *> wrid_to_rc;
 };
 
 extern thread_local ThreadLocalNetResource *tl_net_res;

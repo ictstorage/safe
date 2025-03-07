@@ -1,7 +1,28 @@
 #include "mn/mn_runtime.hh"
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "net/net_resource.hh"
 #include "net/rc.hh"
+#include <cstdint>
+#include <sys/mman.h>
+
+MNReply register_mem(size_t len) {
+    // mmap len HUGE Page
+    auto hugepage_addr = mmap(nullptr, len, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
+    if (hugepage_addr == MAP_FAILED) {
+        common::error("Failed to mmap huge page");
+        return MNReply{MNTaskType::RegisterMemory, 0};
+    }
+    // Register the memory region
+    ibv_mr *mr = ibv_reg_mr(net::g_net_res->get_pd(), hugepage_addr, len,
+                            IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ);
+    if (mr == nullptr) {
+        common::error("Failed to register memory region");
+        return MNReply{MNTaskType::RegisterMemory, 0};
+    }
+    return MNReply{MNTaskType::RegisterMemory, (uint64_t)hugepage_addr};
+}
 
 void mn_rutime_destroy() {
     // TODO: RC destroy

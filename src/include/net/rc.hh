@@ -10,10 +10,10 @@
 namespace net {
 
 struct QPConnectInfo {
-    uint32_t qp_num;
-    uint16_t lid;
-    ibv_gid gid;
-}__attribute__((packed));
+  uint32_t qp_num;
+  uint16_t lid;
+  ibv_gid gid;
+} __attribute__((packed));
 
 class ReliableConnection {
 public:
@@ -25,6 +25,17 @@ public:
                      uint32_t max_send_sge, uint32_t max_recv_sge, ibv_pd *pd,
                      ibv_cq *send_cq, ibv_cq *recv_cq, std::string server_ip,
                      int remote_port = 7425);
+
+  // Used for client to connect to server
+  ReliableConnection(uint32_t max_send_wr, uint32_t max_recv_wr,
+                     uint32_t max_send_sge, uint32_t max_recv_sge, ibv_pd *pd,
+                     ibv_cq *send_cq, ibv_cq *recv_cq,
+                     ReliableConnection *existing_rc, int remote_port = 7425);
+  // Used for server to accept client
+  ReliableConnection(uint32_t max_send_wr, uint32_t max_recv_wr,
+                     uint32_t max_send_sge, uint32_t max_recv_sge, ibv_pd *pd,
+                     ibv_cq *send_cq, ibv_cq *recv_cq, QPConnectInfo client_info,
+                     ReliableConnection *existing_rc, int remote_port = 7425);
   ~ReliableConnection() {
     ibv_dereg_mr(send_mr);
     ibv_dereg_mr(recv_mr);
@@ -34,12 +45,15 @@ public:
   }
   DISALLOW_COPY_AND_MOVE(ReliableConnection);
 
-    ibv_qp *get_qp() { return qp; }
-    void *get_send_buf() { return send_buf; }
-    ibv_mr *get_send_mr() { return send_mr; }
-    void *get_recv_buf() { return recv_buf; }
-    ibv_mr *get_recv_mr() { return recv_mr; }
-    int get_buffer_size() { return buffer_size; }
+  ibv_qp *get_qp() { return qp; }
+  void *get_send_buf() { return send_buf; }
+  ibv_mr *get_send_mr() { return send_mr; }
+  void *get_recv_buf() { return recv_buf; }
+  ibv_mr *get_recv_mr() { return recv_mr; }
+  int get_buffer_size() { return buffer_size; }
+
+
+  uint64_t req_mem(size_t len);
 
 private:
   ibv_qp *qp;
@@ -61,7 +75,6 @@ private:
   ibv_mr *recv_mr;
 
   // Remote Server Information
-  std::string server_ip;
   int remote_port;
 };
 

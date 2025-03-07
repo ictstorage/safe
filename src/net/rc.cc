@@ -42,6 +42,88 @@ static void recv_all(int sockfd, void* buffer, size_t length) {
     }
 }
 
+// request memory from remote node
+uint64_t ReliableConnection::req_mem(size_t len) {
+    // Add a recv request
+    ibv_sge recv_sge;
+    ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
+
+    memset(&recv_sge, 0, sizeof(recv_sge));
+    memset(&recv_wr, 0, sizeof(recv_wr));
+
+    recv_sge.addr = (uintptr_t)recv_buf;
+    recv_sge.length = buffer_size;
+    recv_sge.lkey = recv_mr->lkey;
+
+    recv_wr.wr_id = tl_net_res->next_wr_id++;
+    tl_net_res->wrid_to_rc[recv_wr.wr_id] = this;
+    recv_wr.sg_list = &recv_sge;
+    recv_wr.num_sge = 1;
+
+    if (ibv_post_recv(qp, &recv_wr, &bad_recv_wr)) {
+        common::error("Failed to post receive request");
+        exit(1);
+    }
+
+    // Send a task to remote node
+    MNTask task;
+    task.task_type = MNTaskType::RegisterMemory;
+    task.register_memory_size = len;
+    memcpy(send_buf, &task, sizeof(task));
+    ibv_sge send_sge;
+    ibv_send_wr send_wr, *bad_send_wr = nullptr;
+
+    memset(&send_sge, 0, sizeof(send_sge));
+    memset(&send_wr, 0, sizeof(send_wr));
+
+    send_sge.addr = (uintptr_t)send_buf;
+    send_sge.length = sizeof(task);
+    send_sge.lkey = send_mr->lkey;
+
+    send_wr.wr_id = tl_net_res->next_wr_id++;
+    tl_net_res->wrid_to_rc[send_wr.wr_id] = this;
+    send_wr.sg_list = &send_sge;
+    send_wr.num_sge = 1;
+    send_wr.opcode = IBV_WR_SEND;
+    send_wr.send_flags = IBV_SEND_SIGNALED;
+
+    if (ibv_post_send(qp, &send_wr, &bad_send_wr)) {
+        common::error("Failed to post send request");
+        exit(1);
+    }
+
+    // Poll send_cq for completion
+    ibv_wc wc;
+    while (ibv_poll_cq(send_cq, 1, &wc) == 0);
+    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+
+    if (wc.opcode != IBV_WC_SEND) {
+        common::error("Unexpected opcode %d", wc.opcode);
+        exit(1);
+    }
+
+    // Poll recv_cq for completion
+    while (ibv_poll_cq(recv_cq, 1, &wc) == 0);
+    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to receive memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+
+    if (wc.opcode != IBV_WC_RECV) {
+        common::error("Unexpected opcode %d", wc.opcode);
+        exit(1);
+    }
+
+    // Get remote memory address
+    MNReply reply = *(MNReply *)recv_buf;
+    return (uint64_t)reply.remote_addr;
+}
+
 ReliableConnection::ReliableConnection(uint32_t max_send_wr,
                                        uint32_t max_recv_wr,
                                        uint32_t max_send_sge,
