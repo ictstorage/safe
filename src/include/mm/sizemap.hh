@@ -69,6 +69,10 @@ public:
             }
             s_ = size_class_to_size_[i] / 8 + 1;
         }
+
+        // for (int i = 0; i < size_class_num_; i ++) {
+        //     common::info("sc: %d, size: %d, num_pages_per_slab: %d\n", i, size_class_to_size_[i], size_class_to_pages_[i]);
+        // }
     };
     ~SizeMap() {};
 

@@ -36,4 +36,12 @@ Slab *find_slab(uint64_t slab_id) {
     return it->second;
 }
 
+void init_slab_map() {
+    if (pthread_spin_init(&slabid_to_slab_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+        DEBUG_PANIC("Failed to initialize slabid_to_slab_map lock");
+    }
+    slabid_to_slab_map.clear();
+    slab_id_counter.store(0);
+}
+
 } // namespace mm

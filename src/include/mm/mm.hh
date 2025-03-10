@@ -20,6 +20,7 @@ void add_slab_to_map(uint64_t slab_id, Slab *slab);
 void remove_slab_from_map(uint64_t slab_id);
 // Find slab by slab_id
 Slab *find_slab(uint64_t slab_id);
+void init_slab_map();
 
 } // namespace mm
 

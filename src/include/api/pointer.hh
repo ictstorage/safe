@@ -8,8 +8,16 @@
 #include <pthread.h>
 #include <sys/types.h>
 #include <unordered_map>
+#include <chrono>
 
 namespace safe {
+
+enum Granularity {
+    slab_granularity = 1,
+    object_granularity = 2
+};
+
+extern Granularity granularity;
 
 class RemotablePointer {
 public:
@@ -42,6 +50,7 @@ public:
     constexpr static uint64_t evicting_mask = (1ULL << 60);
     constexpr static uint64_t address_mask = ((1ULL << 48) - 1);
     constexpr static uint64_t hotness_shift = 48;
+    constexpr static uint64_t slab_id_mask = (1ULL << 48) - 1;
 
     static uint64_t address_prefix;
 
@@ -73,6 +82,9 @@ private:
     uint32_t size_class_;
     // Free object by deconstructing RemotablePointer.
     void free();
+    void fetch_remote_slab(uint64_t remote_slab_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout);
 
 };
 

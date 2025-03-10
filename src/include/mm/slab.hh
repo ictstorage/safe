@@ -16,7 +16,9 @@ enum SlabStatus {
     FREE,
     THREAD_LOCAL,
     HOT,
-    COLD
+    COLD,
+    REMOTE,
+    TRANSFERRING,
 };
 
 class Slab {
@@ -106,10 +108,19 @@ public:
         return ret;
     }
 
+    int get_node_id() const {
+        return node_id_;
+    }
+
+    void set_node_id(int node_id) {
+        node_id_ = node_id;
+    }
+
 private:
     void *start_addr;
     uint32_t num_pages;
     volatile SlabStatus stat;
+    int node_id_;
 
     //============== Members for Not Free Slab =================
     // Indicate if this slab is used for mid object

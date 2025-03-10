@@ -1,4 +1,5 @@
 #include "safe_config.hh"
+#include "api/pointer.hh"
 #include "common/debug_info.hh"
 #include "common/string_util.hh"
 #include <cstdlib>
@@ -130,6 +131,11 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
 void SafeConfig::check_options() {
     if (max_pages_usage == 0) {
         common::error("Capacity of Local Memory is not set");
+        std::exit(1);
+    }
+
+    if (granularity != Granularity::slab_granularity && granularity != Granularity::object_granularity) {
+        common::error("Granularity should be 1 or 2");
         std::exit(1);
     }
 }

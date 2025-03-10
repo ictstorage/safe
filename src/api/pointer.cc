@@ -1,6 +1,7 @@
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
+#include "mm/global_slab_cache.hh"
 #include "mm/sizemap.hh"
 #include <chrono>
 #include <cstdint>
@@ -9,12 +10,14 @@
 #include <pthread.h>
 #include <sys/types.h>
 #include "mm/mm.hh"
+#include "net/net_resource.hh"
 
 namespace safe {
 
 uint64_t RemotablePointer::address_prefix = 0;
 pthread_spinlock_t reverse_pointer_map_lock;
 std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
+Granularity granularity = slab_granularity;
 
 void reverse_pointer_map_init() {
     if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
@@ -61,13 +64,104 @@ bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_
     return false;
 }
 
+// Access remote object by fetching whole slab
+void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
+                       std::chrono::high_resolution_clock::time_point start,
+                       uint32_t remote_dereference_timeout) {
+    // Get slab metadata from slabid_to_slab_map
+    auto slab_m = mm::find_slab(remote_slab_id);
+    if (slab_m == nullptr || slab_m->get_stat() == mm::SlabStatus::FREE || slab_m->get_stat() == mm::SlabStatus::TRANSFERRING) {
+        // If slab transfering or free, wait until P bit is set
+        while (true) {
+            auto _rp = pointer_.load();
+            if (_rp & present_mask) {
+                break;
+            }
+            if (check_timeout(start, remote_dereference_timeout)) {
+                DEBUG_PANIC("Remote Dereference timeout");
+                return;
+            }
+        }
+        return;
+    }
+
+    // If not, start transferring slab
+    slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
+    // Allocate a new slab in local
+    auto new_slab = mm::l_pageheap->allocate_slab(slab_m->get_num_pages());
+    new_slab->set_stat(mm::SlabStatus::THREAD_LOCAL);
+    new_slab->set_size_class(slab_m->get_size_class());
+    void *new_slab_addr = new_slab->get_start_addr();
+    // Swap in the slab
+    int remote_node_id = slab_m->get_node_id();
+    auto rc = net::tl_net_res->rcs[remote_node_id];
+    // Send rdma_read request to remote node
+    ibv_qp *qp = rc->get_qp();
+    DEBUG_ASSERT(qp, "QP is nullptr");
+    ibv_sge sge;
+    memset(&sge, 0, sizeof(sge));
+    sge.addr = (uintptr_t)new_slab_addr;
+    sge.length = slab_m->get_num_pages() * mm::page_size_;
+    // TODO: sge.lkey = new_slab->get_mr()->lkey;
+    // Add mr in slab metadata
+
+    ibv_send_wr wr;
+    memset(&wr, 0, sizeof(wr));
+    wr.wr_id = net::tl_net_res->next_wr_id++;
+    wr.sg_list = &sge;
+    wr.num_sge = 1;
+    wr.opcode = IBV_WR_RDMA_READ;
+    wr.send_flags = IBV_SEND_SIGNALED;
+    wr.wr.rdma.remote_addr = (uint64_t)slab_m->get_start_addr();
+    // TODO: wr.wr.rdma.rkey = slab_m->get_mr()->rkey;
+
+    ibv_send_wr *bad_wr = nullptr;
+    if (ibv_post_send(qp, &wr, &bad_wr)) {
+        DEBUG_PANIC("Failed to post send request");
+    }
+
+    // Poll send cq for completion
+    ibv_wc wc;
+    int poll_result;
+    do {
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc);
+    } while (poll_result == 0);
+    if (poll_result < 0) {
+        DEBUG_PANIC("Failed to poll send cq");
+    }
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+
+    // Set all remotablepointer in the slab to local
+    // Set bitmap in slab metadata
+    // Add slab back to global slab list
+    mm::global_slab_cache.push_back_small_object_slab(slab_m->get_size_class(), new_slab);
+    // Remove slab from slabid_to_slab_map
+    mm::remove_slab_from_map(remote_slab_id);
+    // release remote slab
+        // mm::r_pageheap->release_slab(remote_node_id, slab_m);
+}
+
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     uint32_t local_dereference_timeout = 500; // 500 us
+    uint32_t remote_dereference_timeout = 2000; // 1000 us
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     while (true) {
         // Load Pointer
         uint64_t _rp = pointer_.load();
+
+        // If P bit unset, fetch the whole slab
+        // And try again
+        if (!(_rp & present_mask)) {
+            uint64_t slab_id = _rp & slab_id_mask;
+            fetch_remote_slab(slab_id, start, remote_dereference_timeout);
+            continue;
+        }
+
         // Check if M or E bit is set
         if (_rp & moving_mask || _rp & evicting_mask) {
             // If not small object, wait the object to be moved

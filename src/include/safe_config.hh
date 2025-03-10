@@ -1,6 +1,7 @@
 #ifndef SAFE_CONFIG_HH
 #define SAFE_CONFIG_HH
 
+#include "api/pointer.hh"
 #include "common/macros.hh"
 #include "mm/page.hh"
 #include <cstdint>
@@ -51,6 +52,7 @@ public:
     //===================================================================
     // Object allocation timeout, us
     uint32_t object_allocation_timeout = 1000;
+    Granularity granularity = slab_granularity;
     //===================================================================
 
     SafeConfig(int argc, char** argv);

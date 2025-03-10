@@ -74,6 +74,7 @@ public:
 
     // Get ReliableConnection of wr by wr_id
     std::unordered_map<uint64_t, ReliableConnection *> wrid_to_rc;
+    std::vector<ReliableConnection *> rcs;
 };
 
 extern thread_local ThreadLocalNetResource *tl_net_res;

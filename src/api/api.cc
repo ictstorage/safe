@@ -4,8 +4,10 @@
 #include "mm/filtering.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
+#include "net/net_resource.hh"
 #include "safe_config.hh"
 #include <chrono>
+#include <pthread.h>
 #include <thread>
 #include <vector>
 
@@ -29,6 +31,9 @@ void safe_init(int argc, char **argv) {
     }
 
     reverse_pointer_map_init();
+    net::GlobalNetResource::g_init();
+
+    mm::init_slab_map();
 }
 
 void safe_exit() {
@@ -40,6 +45,8 @@ void safe_exit() {
 
     delete config;
     delete mm::l_pageheap;
+
+    net::GlobalNetResource::g_destroy();
 }
 
 size_t safe_get_capacity() {

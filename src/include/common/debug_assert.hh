@@ -2,7 +2,6 @@
 #define DEBUG_ASSERT_HH
 
 #include <iostream>
-
 #include <cstdlib>
 
 namespace common {
