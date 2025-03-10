@@ -2,12 +2,24 @@
 #define MM_HH
 
 #include "mm/pageheap.hh"
+#include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
+#include <atomic>
+#include <cstdint>
+#include <pthread.h>
+#include <unordered_map>
 
 namespace mm {
 
 extern PageHeap *l_pageheap;
 extern thread_local ThreadSlabCache *l_thread_slab_cache;
+
+// Add new slab to slabid_to_slab_map
+void add_slab_to_map(uint64_t slab_id, Slab *slab);
+// Remove slab from slabid_to_slab_map
+void remove_slab_from_map(uint64_t slab_id);
+// Find slab by slab_id
+Slab *find_slab(uint64_t slab_id);
 
 } // namespace mm
 

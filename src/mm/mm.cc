@@ -1,10 +1,39 @@
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
 #include "mm/sizemap.hh"
+#include <atomic>
+#include <pthread.h>
+#include <sys/types.h>
 namespace mm {
 
 const SizeMap size_map;
 GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
+pthread_spinlock_t slabid_to_slab_map_lock;
+std::unordered_map<uint64_t, Slab *> slabid_to_slab_map;
+std::atomic<uint64_t> slab_id_counter;
+
+// Add new slab to slabid_to_slab_map
+void add_slab_to_map(uint64_t slab_id, Slab *slab) {
+    pthread_spin_lock(&slabid_to_slab_map_lock);
+    slabid_to_slab_map[slab_id] = slab;
+    pthread_spin_unlock(&slabid_to_slab_map_lock);
+}
+// Remove slab from slabid_to_slab_map
+void remove_slab_from_map(uint64_t slab_id) {
+    pthread_spin_lock(&slabid_to_slab_map_lock);
+    slabid_to_slab_map.erase(slab_id);
+    pthread_spin_unlock(&slabid_to_slab_map_lock);
+}
+// Find slab by slab_id
+Slab *find_slab(uint64_t slab_id) {
+    pthread_spin_lock(&slabid_to_slab_map_lock);
+    auto it = slabid_to_slab_map.find(slab_id);
+    pthread_spin_unlock(&slabid_to_slab_map_lock);
+    if (it == slabid_to_slab_map.end()) {
+        return nullptr;
+    }
+    return it->second;
+}
 
 } // namespace mm
