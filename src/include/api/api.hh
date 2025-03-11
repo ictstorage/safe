@@ -32,6 +32,9 @@ void scancel_dereference(RemotablePointer* r_p);
 // Then the thread can call salloc, sfree, sdereference, scancel_dereference.
 void safe_mutator_register();
 
+// Call this function to unregister current thread as a mutator.
+void safe_mutator_unregister();
+
 } // namespace safe
 
 #endif // SAFE_ALLOC_HH

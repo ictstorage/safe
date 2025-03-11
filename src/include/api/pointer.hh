@@ -50,6 +50,7 @@ public:
     constexpr static uint64_t evicting_mask = (1ULL << 60);
     constexpr static uint64_t address_mask = ((1ULL << 48) - 1);
     constexpr static uint64_t hotness_shift = 48;
+    constexpr static uint64_t object_slot_shift = 48;
     constexpr static uint64_t slab_id_mask = (1ULL << 48) - 1;
 
     static uint64_t address_prefix;
@@ -62,6 +63,15 @@ public:
         DEBUG_ASSERT(h <= 0xFFULL, "Hotness byte overflow");
         uint64_t _h = h;
         return (p & ~(0xFFULL << hotness_shift)) | (_h << hotness_shift);
+    }
+
+    static inline uint64_t set_slab_id(uint64_t p, uint64_t slab_id) {
+        return (p & ~slab_id_mask) | slab_id;
+    }
+
+    static inline uint64_t set_object_slot(uint64_t p, uint32_t object_slot) {
+        uint64_t _slot = object_slot;
+        return (p & ~(0x1FFFULL << object_slot_shift)) | (_slot << object_slot_shift);
     }
 
     static inline bool check_pointer_integrity(uint64_t p) {

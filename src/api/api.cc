@@ -25,15 +25,14 @@ void safe_init(int argc, char **argv) {
     // Create PageHeap
     mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
 
+    reverse_pointer_map_init();
+    net::GlobalNetResource::g_init();
+    mm::init_slab_map();
+
     // Start filtering threads
     for (int i = 0; i < config->filtering_threads_num; i++) {
         filtering_threads.push_back(std::thread(mm::Filtering::filtering_execute, config->interval_us));
     }
-
-    reverse_pointer_map_init();
-    net::GlobalNetResource::g_init();
-
-    mm::init_slab_map();
 }
 
 void safe_exit() {
@@ -92,6 +91,10 @@ void sfree(RemotablePointer *rp) {
 
 void safe_mutator_register() {
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
+}
+
+void safe_mutator_unregister() {
+    delete mm::l_thread_slab_cache;
 }
 
 } // namespace safe

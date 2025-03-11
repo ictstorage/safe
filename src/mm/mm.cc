@@ -2,6 +2,7 @@
 #include "mm/pageheap.hh"
 #include "mm/sizemap.hh"
 #include <atomic>
+#include <cstdint>
 #include <pthread.h>
 #include <sys/types.h>
 namespace mm {
@@ -11,7 +12,7 @@ GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
 pthread_spinlock_t slabid_to_slab_map_lock;
 std::unordered_map<uint64_t, Slab *> slabid_to_slab_map;
-std::atomic<uint64_t> slab_id_counter;
+std::atomic<uint64_t> remote_slab_id_counter;
 
 // Add new slab to slabid_to_slab_map
 void add_slab_to_map(uint64_t slab_id, Slab *slab) {
@@ -36,12 +37,16 @@ Slab *find_slab(uint64_t slab_id) {
     return it->second;
 }
 
+uint64_t get_new_remote_slab_id() {
+    return remote_slab_id_counter.fetch_add(1);
+}
+
 void init_slab_map() {
     if (pthread_spin_init(&slabid_to_slab_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
         DEBUG_PANIC("Failed to initialize slabid_to_slab_map lock");
     }
     slabid_to_slab_map.clear();
-    slab_id_counter.store(0);
+    remote_slab_id_counter.store(0);
 }
 
 } // namespace mm
