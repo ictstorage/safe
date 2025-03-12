@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <infiniband/verbs.h>
 #include <pthread.h>
 #include "common/bitmap.hh"
 #include "common/debug_assert.hh"
@@ -23,7 +24,7 @@ enum SlabStatus {
 
 class Slab {
 public:
-    Slab(void *addr, size_t size) : start_addr(addr), num_pages(size) {
+    Slab(void *addr, size_t size, ibv_mr *mr) : start_addr(addr), num_pages(size), mr(mr) {
         stat = SlabStatus::FREE;
         bitmap = nullptr;
         pthread_spin_init(&bitmap_lock_, PTHREAD_PROCESS_PRIVATE);
@@ -116,11 +117,13 @@ public:
         node_id_ = node_id;
     }
 
+    ibv_mr *mr = nullptr;
+
 private:
     void *start_addr;
     uint32_t num_pages;
     volatile SlabStatus stat;
-    int node_id_;
+    int node_id_ = -1; // -1 means local node
 
     //============== Members for Not Free Slab =================
     // Indicate if this slab is used for mid object

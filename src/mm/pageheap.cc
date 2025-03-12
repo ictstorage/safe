@@ -3,8 +3,10 @@
 #include "common/debug_info.hh"
 #include "mm/mm.hh"
 #include "mm/slab.hh"
+#include "net/net_resource.hh"
 #include <asm-generic/errno.h>
 #include <cstdint>
+#include <infiniband/verbs.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/types.h>
@@ -76,7 +78,7 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
 
 Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     // Find a free large slab not smaller than num_pages.
-    Slab lb(nullptr, num_pages);
+    Slab lb(nullptr, num_pages, nullptr);
     auto it = free_large_slab_set.lower_bound(&lb);
     if (it != free_large_slab_set.end()) {
         Slab *slab = *it;
@@ -93,16 +95,35 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     // Align to min_mmap_pages_
     auto aligned_num_pages = num_pages % least_mmap_pages_ == 0 ? num_pages : (num_pages / least_mmap_pages_+ 1) * least_mmap_pages_;
     auto memory_size = aligned_num_pages * mm::page_size_;
-    auto hugepage_addr = mmap(nullptr, memory_size, PROT_READ | PROT_WRITE,
-                              MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
-    mmapped_area_->insert(std::make_pair(reinterpret_cast<uint64_t>(hugepage_addr), memory_size));
-    // If mmap failed, return nullptr.
-    if (hugepage_addr == MAP_FAILED) {
-        common::trace("Failed to allocate hugepage with %d pages", aligned_num_pages);
-        return nullptr;
+    void *hugepage_addr = nullptr;
+    ibv_mr *mr = nullptr;
+    if (node_id_ == -1) {
+        hugepage_addr = mmap(nullptr, memory_size, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, 0);
+        mmapped_area_->insert(std::make_pair(reinterpret_cast<uint64_t>(hugepage_addr), memory_size));
+        // If mmap failed, return nullptr.
+        if (hugepage_addr == MAP_FAILED) {
+            common::trace("Failed to allocate hugepage with %d pages", aligned_num_pages);
+            return nullptr;
+        }
+
+        // Register mr for the memory.
+        mr = ibv_reg_mr(net::g_net_res->get_pd(), hugepage_addr, memory_size,
+        IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_WRITE);
+        if (mr == nullptr) {
+            common::error("Failed to register memory region");
+            return nullptr;
+        }
+        mrs.push_back(mr);
+    } else {
+        // Get current rc to node_id_.
+        auto rc = net::tl_net_res->rcs[node_id_];
+        // Send request to remote node.
+        // Register memory on remote node.
+        DEBUG_PANIC("Register memory on remote node is not implemented");
     }
     // If mmap succeeded, return the new slab.
-    auto new_slab = new Slab(hugepage_addr, aligned_num_pages);
+    auto new_slab = new Slab(hugepage_addr, aligned_num_pages, mr);
     // Update used_pages_.
     mmapped_pages_ += aligned_num_pages;
     // Update pagemap.
@@ -118,6 +139,7 @@ void PageHeap::split_slab(Slab **slab, uint32_t num_pages, Slab **splits, uint32
 
     // Need to delete the original slab firstly.
     // Because the splits may be the same pointer as slab.
+    auto mr = (*slab)->mr;
     delete *slab;
     *slab = nullptr;
     auto remove_res = pagemap.remove(start_addr);
@@ -128,7 +150,7 @@ void PageHeap::split_slab(Slab **slab, uint32_t num_pages, Slab **splits, uint32
     // Split the slab into splits_num slabs with num_pages.
     for (uint32_t i = 0; i < splits_num; i++) {
         auto new_slab_start_addr = reinterpret_cast<void *>(start_addr + i * num_pages * mm::page_size_);
-        splits[i] = new Slab(new_slab_start_addr, num_pages);
+        splits[i] = new Slab(new_slab_start_addr, num_pages, mr);
         pagemap.insert(reinterpret_cast<uint64_t>(new_slab_start_addr), reinterpret_cast<uint64_t>(splits[i]));
     }
 
@@ -139,7 +161,7 @@ void PageHeap::split_slab(Slab **slab, uint32_t num_pages, Slab **splits, uint32
     // Add back the rest slab.
     auto rest_slab_start_addr = reinterpret_cast<void *>(start_addr + splits_num * num_pages * mm::page_size_);
     auto rest_slab_num_pages = slab_num_pages - num_pages * splits_num;
-    auto rest_slab = new Slab(rest_slab_start_addr, rest_slab_num_pages);
+    auto rest_slab = new Slab(rest_slab_start_addr, rest_slab_num_pages, mr);
     pagemap.insert(reinterpret_cast<uint64_t>(rest_slab_start_addr), reinterpret_cast<uint64_t>(rest_slab));
     if (rest_slab_num_pages > max_small_slab_pages_) {
         free_large_slab_set.insert(rest_slab);
@@ -184,7 +206,13 @@ Slab *PageHeap::try_merge_left_slab(Slab *slab) {
     }
 
     // Merge the two slabs.
-    auto new_slab = new Slab(left_slab->get_start_addr(), left_slab->get_num_pages() + slab->get_num_pages());
+    if(slab->mr != left_slab->mr) {
+        common::error("Merging slabs with different MRs");
+        DEBUG_PANIC("Merging slabs with different MRs");
+    }
+
+    // Merge the two slabs.
+    auto new_slab = new Slab(left_slab->get_start_addr(), left_slab->get_num_pages() + slab->get_num_pages(), slab->mr);
     pagemap.remove(reinterpret_cast<uint64_t>(left_slab->get_start_addr()));
     pagemap.remove(reinterpret_cast<uint64_t>(slab->get_start_addr()));
     pagemap.insert(reinterpret_cast<uint64_t>(new_slab->get_start_addr()), reinterpret_cast<uint64_t>(new_slab));
@@ -220,7 +248,12 @@ Slab *PageHeap::try_merge_right_slab(Slab *slab) {
     }
 
     // Merge the two slabs.
-    auto new_slab = new Slab(slab->get_start_addr(), r_slab->get_num_pages() + slab->get_num_pages());
+    if(slab->mr != r_slab->mr) {
+        common::error("Merging slabs with different MRs");
+        DEBUG_PANIC("Merging slabs with different MRs");
+    }
+
+    auto new_slab = new Slab(slab->get_start_addr(), r_slab->get_num_pages() + slab->get_num_pages(), slab->mr);
     pagemap.remove(reinterpret_cast<uint64_t>(r_slab->get_start_addr()));
     pagemap.remove(reinterpret_cast<uint64_t>(slab->get_start_addr()));
     pagemap.insert(reinterpret_cast<uint64_t>(new_slab->get_start_addr()), reinterpret_cast<uint64_t>(new_slab));

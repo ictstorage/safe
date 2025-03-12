@@ -24,6 +24,10 @@ void safe_init(int argc, char **argv) {
 
     // Create PageHeap
     mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
+    int remote_nodes_num = config->remote_ips.size();
+    for (int i = 0; i < remote_nodes_num; i++) {
+        mm::r_pageheaps.push_back(new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_register_mem_size, i));
+    }
 
     reverse_pointer_map_init();
     net::GlobalNetResource::g_init();
@@ -44,6 +48,9 @@ void safe_exit() {
 
     delete config;
     delete mm::l_pageheap;
+    for (auto &pageheap : mm::r_pageheaps) {
+        delete pageheap;
+    }
 
     net::GlobalNetResource::g_destroy();
 }

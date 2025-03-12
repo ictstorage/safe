@@ -54,7 +54,11 @@ public:
             batch_end_time_[i] = 0;
         }
     }
-    ~ThreadSlabCache() {}; // Not implemented yet
+    ~ThreadSlabCache() {
+        // TODO: move all slabs to global slab list
+        // Not implemented yet
+    }
+
     DISALLOW_COPY_AND_MOVE(ThreadSlabCache);
 
 

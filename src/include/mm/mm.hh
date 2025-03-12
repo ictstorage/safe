@@ -8,10 +8,12 @@
 #include <cstdint>
 #include <pthread.h>
 #include <unordered_map>
+#include <vector>
 
 namespace mm {
 
 extern PageHeap *l_pageheap;
+extern std::vector<PageHeap *> r_pageheaps;
 extern thread_local ThreadSlabCache *l_thread_slab_cache;
 
 // Add new slab to slabid_to_slab_map

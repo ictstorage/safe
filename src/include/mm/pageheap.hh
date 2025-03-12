@@ -1,6 +1,7 @@
 #ifndef PAGEHEAP_HH
 #define PAGEHEAP_HH
 
+#include <infiniband/verbs.h>
 #include <pthread.h>
 #include <set>
 #include <cstdint>
@@ -16,17 +17,22 @@ namespace mm {
 
 class PageHeap {
 public:
-    PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages)
+    PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages, int node_id = -1)
         : max_pages_usage_(max_pages_usage),
         max_small_slab_pages_(max_small_slab_pages), least_mmap_pages_(least_mmap_pages), mmapped_pages_(0),
-        free_pages_(0), pagemap(first_level_bit, second_level_bit), free_small_slab_lists(max_small_slab_pages_)
+        free_pages_(0), pagemap(first_level_bit, second_level_bit), free_small_slab_lists(max_small_slab_pages_),
+        node_id_(node_id)
         {
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
             mmapped_area_ = new std::unordered_map<uint64_t, uint64_t>();
+            mrs.clear();
         }
     ~PageHeap() {
         pthread_spin_destroy(&pageheap_lock);
         delete mmapped_area_;
+        for (auto mr : mrs) {
+            ibv_dereg_mr(mr);
+        }
     }
     DISALLOW_COPY_AND_MOVE(PageHeap);
 
@@ -54,6 +60,8 @@ private:
     const uint32_t max_small_slab_pages_; // 128 default
     const uint64_t least_mmap_pages_; // 2MB hugepage default
     const uint64_t max_pages_usage_;
+    const int node_id_; // -1 for local node, >= 0 for remote node
+    std::vector<ibv_mr *> mrs;
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;
     uint64_t free_pages_; // pages available for slab allocation

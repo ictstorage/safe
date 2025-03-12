@@ -5,11 +5,13 @@
 #include <cstdint>
 #include <pthread.h>
 #include <sys/types.h>
+#include <vector>
 namespace mm {
 
 const SizeMap size_map;
 GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
+std::vector<PageHeap *> r_pageheaps;
 pthread_spinlock_t slabid_to_slab_map_lock;
 std::unordered_map<uint64_t, Slab *> slabid_to_slab_map;
 std::atomic<uint64_t> remote_slab_id_counter;
