@@ -7,6 +7,9 @@ import subprocess
 import shutil
 from pathlib import Path
 
+# DEBUG under build
+# RELEASE under build_release
+
 # Get the project root directory (assuming scripts folder is directly under root)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -55,7 +58,7 @@ def clean_builds():
     import os
     
     success = True
-    build_dirs = [d for d in PROJECT_ROOT.iterdir() if d.is_dir() and d.name.startswith("build_")]
+    build_dirs = [d for d in PROJECT_ROOT.iterdir() if d.is_dir() and d.name.startswith("build")]
     
     if not build_dirs:
         print("No build directories found to clean")
@@ -97,7 +100,10 @@ def build(build_type, show_output=False):
     Returns:
         bool: True if build succeeded, False otherwise
     """
-    build_dir = PROJECT_ROOT / f"build_{build_type.lower()}"
+    if build_type == "Debug":
+        build_dir = PROJECT_ROOT / "build"
+    else:
+        build_dir = PROJECT_ROOT / f"build_{build_type.lower()}"
     
     # Create build directory if it doesn't exist
     if not build_dir.exists():

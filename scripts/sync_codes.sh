@@ -12,6 +12,7 @@ EXCLUDE_OPTIONS=(
   "--exclude=third-party/**"  # 排除整个 traces 目录及其所有内容
   "--exclude=.git/**"    # 排除 .git 目录
   "--exclude=build/**"   # 排除 build 目录
+  "--exclude=build_release/**"   # 排除 build 目录
   "--exclude=*.o"        # 排除所有目标文件
   "--exclude=rdma_config.json"
 )
