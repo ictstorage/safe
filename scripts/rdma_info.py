@@ -2,12 +2,12 @@ import subprocess
 import json
 
 def run_command(command):
-    """运行系统命令并返回输出结果"""
+    """Run a system command and return the output"""
     result = subprocess.run(command, shell=True, check=True, stdout=subprocess.PIPE, universal_newlines=True)
     return result.stdout
 
 def parse_ibdev2netdev_output(output):
-    """解析 ibdev2netdev 命令的输出"""
+    """Parse the output of the ibdev2netdev command"""
     devices = []
     lines = output.splitlines()
     for line in lines:
@@ -19,7 +19,7 @@ def parse_ibdev2netdev_output(output):
     return devices
 
 def filter_show_gids_output(device):
-    """根据 show_gids 命令输出过滤设备，并生成JSON格式输出"""
+    """Filter devices based on show_gids command output and generate JSON format output"""
     device_info = []
     try:
         command = "show_gids"
@@ -42,9 +42,9 @@ def filter_show_gids_output(device):
     except subprocess.CalledProcessError:
         return device_info
 
-    # 再加入远端设备的ip list到device_info中
+    # Add the remote device's IP list to device_info
     ips = ["10.0.0.35", "10.0.0.36"]
-    # 为每个设备信息添加远程IP列表
+    # Add a list of remote IPs to each device info
     for dev in device_info:
         dev["remote_ips"] = ips
 
@@ -52,21 +52,21 @@ def filter_show_gids_output(device):
 
 def main():
     try:
-        # 运行 ibdev2netdev 命令并解析输出
+        # Run the ibdev2netdev command and parse the output
         ibdev2netdev_output = run_command("ibdev2netdev")
         up_devices = parse_ibdev2netdev_output(ibdev2netdev_output)
         if (len(up_devices) > 1):
             raise RuntimeError("Multiple Up Devices")
             return
 
-        # 根据 show_gids 输出过滤设备，并生成JSON格式输出
+        # Filter devices based on show_gids output and generate JSON format output
         device_info = filter_show_gids_output(up_devices[0])
 
-        # 打印JSON格式输出到控制台
+        # Print JSON format output to the console
         print(json.dumps(device_info, indent=4))
 
-        # 将JSON格式输出写入文件
-        # 如果rdma_config.json文件已经存在，将会被覆盖
+        # Write JSON format output to a file
+        # If the rdma_config.json file already exists, it will be overwritten
         with open("rdma_config.json", "w") as f:
             json.dump(device_info, f, indent=4)
 
