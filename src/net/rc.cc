@@ -135,16 +135,21 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
       recv_cq(recv_cq), remote_port(remote_port) {
     // Find node_id by searching remote_ips
     int remote_node_id = -1;
-    for (int i = 0; i < g_net_res->remote_ips.size(); i++) {
-        if (g_net_res->remote_ips[i] == server_ip) {
-            remote_node_id = i;
-            break;
+    if (server_ip != "") {
+        for (int i = 0; i < g_net_res->remote_ips.size(); i++) {
+            if (g_net_res->remote_ips[i] == server_ip) {
+                remote_node_id = i;
+                break;
+            }
         }
+        if (remote_node_id == -1) {
+            common::error("Failed to find remote node ip in list: %s", server_ip.c_str());
+            exit(1);
+        }
+    } else {
+        remote_node_id = 0;
     }
-    if (remote_node_id == -1) {
-        common::error("Failed to find remote node ip in list: %s", server_ip.c_str());
-        exit(1);
-    }
+
     // Create a QP
     ibv_qp_init_attr qp_init_attr;
     memset(&qp_init_attr, 0, sizeof(qp_init_attr));
