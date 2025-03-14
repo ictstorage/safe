@@ -112,16 +112,16 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
         }
 
         if (!local_only) {
-        // Register mr for the memory.
-        auto mr = ibv_reg_mr(net::g_net_res->get_pd(), hugepage_addr, memory_size,
-        IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_WRITE);
-        if (mr == nullptr) {
-            common::error("Failed to register memory region");
-            return nullptr;
-        }
-        mrs.push_back(mr);
-        l_key = mr->lkey;
-        r_key = mr->rkey;
+            // Register mr for the memory.
+            auto mr = ibv_reg_mr(net::g_net_res->get_pd(), hugepage_addr, memory_size,
+            IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_WRITE);
+            if (mr == nullptr) {
+                common::error("Failed to register memory region");
+                return nullptr;
+            }
+            mrs.push_back(mr);
+            l_key = mr->lkey;
+            r_key = mr->rkey;
         }
     } else {
         // Get current rc to node_id_.
@@ -202,7 +202,7 @@ Slab *PageHeap::find_free_small_slab(uint32_t num_pages) {
 
 Slab *PageHeap::try_merge_left_slab(Slab *slab) {
     uint64_t left_neighbor = 0;
-    bool found_left = pagemap.find_left_neighborhood(reinterpret_cast<uint64_t>(slab->get_start_addr()), &left_neighbor);
+    bool found_left = pagemap.find_left_neighborhood_with_limit(reinterpret_cast<uint64_t>(slab->get_start_addr()), &left_neighbor);
     if (!found_left) {
         return slab;
     }
@@ -246,7 +246,7 @@ Slab *PageHeap::try_merge_left_slab(Slab *slab) {
 
 Slab *PageHeap::try_merge_right_slab(Slab *slab) {
     uint64_t r_neighbor = 0;
-    bool found_r = pagemap.find_right_neighborhood(reinterpret_cast<uint64_t>(slab->get_start_addr()), &r_neighbor);
+    bool found_r = pagemap.find_right_neighborhood_with_limit(reinterpret_cast<uint64_t>(slab->get_start_addr()), &r_neighbor);
     if (!found_r) {
         return slab;
     }
@@ -289,6 +289,7 @@ void PageHeap::release_slab(Slab *slab) {
     pthread_spin_lock(&pageheap_lock);
     slab->set_stat(SlabStatus::FREE);
     free_pages_ += slab->get_num_pages();
+    // TODO: 测一下合并的深度
     auto merged_slab = merge_adjacent_slabs(slab);
     if (merged_slab->get_num_pages() > max_small_slab_pages_) {
         free_large_slab_set.insert(merged_slab);

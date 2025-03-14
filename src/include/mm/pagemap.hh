@@ -1,16 +1,16 @@
 #ifndef PAGEMAP_HH
 #define PAGEMAP_HH
 
-#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/page.hh"
 #include <cstdint>
 #include <cstring>
+#include <sys/types.h>
 
 class PageMap {
 public:
-    PageMap(uint32_t first_level_bit, uint32_t second_level_bit)
-        : first_level_bit(first_level_bit), second_level_bit(second_level_bit) {
+    PageMap(uint32_t first_level_bit, uint32_t second_level_bit, uint32_t find_limit)
+        : first_level_bit(first_level_bit), second_level_bit(second_level_bit), find_limit(find_limit) {
         if (first_level_bit + second_level_bit + mm::page_shift_ != 48) {
             common::error("PageMap: first_level_bit + second_level_bit + page_shift_ must be 48");
         }
@@ -72,7 +72,38 @@ public:
         radix_tree_[first_level_index][second_level_index] = 0;
         return true;
     }
+    bool find_left_neighborhood_with_limit(uint64_t key, uint64_t *neighborhood) const {
+        key = key >> mm::page_shift_;
+        uint32_t first_level_index = (key >> second_level_bit) & first_level_mask;
+        uint32_t second_level_index = key & second_level_mask;
+        uint32_t first_level_it = first_level_index;
+        uint32_t second_level_it = second_level_index;
 
+        if (radix_tree_[first_level_index] == nullptr) {
+            return false;
+        }
+
+        if (second_level_index == 0) {
+            return false;
+        }
+        second_level_it = second_level_index - 1;
+
+        // Only search the second level find_limit_bit bits
+        uint32_t find_bits = 0;
+        for (int j = static_cast<int>(second_level_it); j >= 0; j --) {
+            if (radix_tree_[first_level_index][j] != 0) {
+                *neighborhood = radix_tree_[first_level_index][j];
+                return true;
+            }
+            find_bits ++;
+            if (find_bits > find_limit) {
+                return false;
+            }
+        }
+
+        return false;
+
+    }
     // Find the neighborhood key in the PageMap
     bool find_left_neighborhood(uint64_t key, uint64_t *neighborhood) const {
         key = key >> mm::page_shift_;
@@ -101,6 +132,32 @@ public:
                 }
             }
             second_level_it = second_level_size - 1;
+        }
+
+        return false;
+    }
+
+    bool find_right_neighborhood_with_limit(uint64_t key, uint64_t *neighborhood) const {
+        key = key >> mm::page_shift_;
+        uint32_t first_level_index = (key >> second_level_bit) & first_level_mask;
+        uint32_t second_level_index = key & second_level_mask;
+
+        if (radix_tree_[first_level_index] == nullptr) {
+            return false;
+        }
+
+        second_level_index ++;
+        // Only search the second level find_limit_bit bits
+        uint32_t find_bits = 0;
+        for (uint32_t j = second_level_index; j < second_level_size; j ++) {
+            if (radix_tree_[first_level_index][j] != 0) {
+                *neighborhood = radix_tree_[first_level_index][j];
+                return true;
+            }
+            find_bits ++;
+            if (find_bits > find_limit) {
+                return false;
+            }
         }
 
         return false;
@@ -180,6 +237,7 @@ private:
     uint32_t first_level_size;
     uint32_t second_level_size;
     uint64_t** radix_tree_;
+    uint32_t find_limit;
 };
 
 #endif // PAGEMAP_HH
