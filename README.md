@@ -7,6 +7,9 @@ SAFE () is a disaggregated memory system designed to provide efficient fault tol
 - **Disaggregated Memory**: Separates memory from compute resources for improved scalability.
 - **..**
 
+## Prerequisites
+ssh免密登录
+
 ## Getting Started
 
 To get started with SAFE, follow these steps:
