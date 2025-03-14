@@ -57,7 +57,8 @@ public:
   void *get_recv_buf() { return recv_buf; }
   ibv_mr *get_recv_mr() { return recv_mr; }
   int get_buffer_size() { return buffer_size; }
-
+  int get_remote_node_id() { return remote_node_id; }
+  void set_remote_node_id(int node_id) { remote_node_id = node_id; }
 
   RemoteSlabInfo req_mem(size_t len);
 
@@ -81,6 +82,7 @@ private:
   ibv_mr *recv_mr;
 
   // Remote Server Information
+  int remote_node_id;
   int remote_port;
 };
 

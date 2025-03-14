@@ -7,11 +7,16 @@
 #include <cstdint>
 #include <cstring>
 #include <infiniband/verbs.h>
+#include <mutex>
 #include <netinet/in.h>
 #include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <arpa/inet.h>
+
+// Remote Node only have one recv in qp
+// So use a mutex to avoid qp_connect in the same time
+std::mutex rc_connect_mutex;
 
 namespace net {
 static void send_all(int sockfd, const void* buffer, size_t length) {
@@ -133,6 +138,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     : max_send_wr(max_send_wr), max_recv_wr(max_recv_wr),
       max_send_sge(max_send_sge), max_recv_sge(max_recv_sge), send_cq(send_cq),
       recv_cq(recv_cq), remote_port(remote_port) {
+    std::lock_guard<std::mutex> lock(rc_connect_mutex);
     // Find node_id by searching remote_ips
     int remote_node_id = -1;
     if (server_ip != "") {
@@ -150,6 +156,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         remote_node_id = 0;
     }
 
+    set_remote_node_id(remote_node_id);
     // Create a QP
     ibv_qp_init_attr qp_init_attr;
     memset(&qp_init_attr, 0, sizeof(qp_init_attr));
@@ -342,6 +349,9 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     : max_send_wr(max_send_wr), max_recv_wr(max_recv_wr),
       max_send_sge(max_send_sge), max_recv_sge(max_recv_sge), send_cq(send_cq),
       recv_cq(recv_cq), remote_port(remote_port) {
+    std::lock_guard<std::mutex> lock(rc_connect_mutex);
+    // Set remote_node_id
+    set_remote_node_id(existing_rc->get_remote_node_id());
     // Create a QP
     ibv_qp_init_attr qp_init_attr;
     memset(&qp_init_attr, 0, sizeof(qp_init_attr));
@@ -444,8 +454,6 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         exit(1);
     }
 
-    common::info("Local QP information sent");
-
     // Poll recv_cq for completion
     while (ibv_poll_cq(existing_rc->recv_cq, 1, &wc) == 0);
     net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
@@ -527,7 +535,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         common::error("Failed to modify QP to RTS");
         exit(1);
     }
-    common::debug("Reliable Connection established");
+    common::info("Reliable Connection established with remote node");
 }
 
 // Server side

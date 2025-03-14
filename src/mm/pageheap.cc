@@ -119,6 +119,8 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
             return nullptr;
         }
         mrs.push_back(mr);
+        l_key = mr->lkey;
+        r_key = mr->rkey;
     } else {
         // Get current rc to node_id_.
         auto rc = net::tl_net_res->rcs[node_id_];

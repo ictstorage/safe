@@ -5,7 +5,7 @@
 #include <cstdint>
 
 enum MNTaskType {
-    RegisterMemory = 0,
+    RegisterMemory = 42,
     QPConnect,
     Exit,
     Empty

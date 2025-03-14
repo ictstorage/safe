@@ -9,7 +9,7 @@
 std::vector<ibv_mr *> mrs;
 std::vector<net::ReliableConnection *> rcs;
 
-void send_initial_recv(net::ReliableConnection *cur_rc) {
+void send_recv(net::ReliableConnection *cur_rc) {
     ibv_sge recv_sge;
     ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
 
@@ -81,7 +81,7 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
                 net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
                 net::g_net_res->sge_num, net::g_net_res->get_pd(),
                 net::tl_net_res->send_cq, net::tl_net_res->recv_cq, task.info, cur_rc);
-            send_initial_recv(new_rc);
+            send_recv(new_rc);
             rcs.push_back(new_rc);
             reply.task_type = MNTaskType::Empty; // No reply, replied in new_connect
             break;
@@ -119,7 +119,7 @@ int main(int argc, char *argv[]) {
         net::tl_net_res->send_cq, net::tl_net_res->recv_cq, "");
 
     // Add a recv request
-    send_initial_recv(&first_rc);
+    send_recv(&first_rc);
 
     while (true) {
         // Poll for completion
@@ -142,7 +142,7 @@ int main(int argc, char *argv[]) {
             std::exit(1);
         }
         // Add a recv request
-        send_initial_recv(cur_rc);
+        send_recv(cur_rc);
 
         // Convert the received data to struct MNTask
         MNTask task = *(MNTask *)cur_rc->get_recv_buf();
