@@ -29,7 +29,8 @@ void Filtering::filtering_one_size_class(int size_class) {
     pages_num += global_slab_cache.other_slabs_count_[size_class].load();
     while (filtering_termination == 0) {
         uint32_t hotness_decrease = 255;
-        if (filtered_pages > pages_num / 4) {
+        auto filter_pages_threshold = pages_num; // Can be adjusted to a smaller value
+        if (filtered_pages > filter_pages_threshold) {
             return;
         }
         // Pop a slab from the global slab list tail
@@ -239,10 +240,11 @@ void Filtering::filtering_execute(uint64_t interval_us) {
         // Iterate all size classes from large to small
         for (int i = size_map.get_size_class_num() - 1; i >= 0; i--) {
             filtering_instance->filtering_one_size_class(i);
-            if (filtering_termination) {
-                return;
-            }
-            // common::info("Done size class %d", i);
+            if (filtering_termination) {return;}
+            // Double filtering: filter size class i twice to find cold objects
+            // usleep(1000*200);
+            // filtering_instance->filtering_one_size_class(i);
+            // if (filtering_termination) {return;}
         }
         // Sleep for interval_us
         // usleep(interval_us);
