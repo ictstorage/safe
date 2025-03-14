@@ -22,7 +22,11 @@ struct MNTask {
 struct MNReply {
     MNTaskType task_type;
     union {
-        uint64_t remote_addr;
+        struct {
+            uint64_t addr;
+            uint32_t lkey;
+            uint32_t rkey;
+        } remote_slab;
         net::QPConnectInfo info;
     };
 };

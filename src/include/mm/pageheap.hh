@@ -61,7 +61,7 @@ private:
     const uint64_t least_mmap_pages_; // 2MB hugepage default
     const uint64_t max_pages_usage_;
     const int node_id_; // -1 for local node, >= 0 for remote node
-    std::vector<ibv_mr *> mrs;
+    std::vector<ibv_mr *> mrs; // Empty for remote node, mrs is stored in remote runtime
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;
     uint64_t free_pages_; // pages available for slab allocation

@@ -12,9 +12,17 @@ const SizeMap size_map;
 GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
 std::vector<PageHeap *> r_pageheaps;
+
+//==============================================================================
+// Slab ID
+// NOTE: slab id is a global unique id used outside of Slab class
+// It is embedded in the pointer content, for runtime to find Slab* by slab id
+// Slab id is assigned by the runtime, and should be unique
+// Only remote slab has slab id
 pthread_spinlock_t slabid_to_slab_map_lock;
 std::unordered_map<uint64_t, Slab *> slabid_to_slab_map;
 std::atomic<uint64_t> remote_slab_id_counter;
+//==============================================================================
 
 // Add new slab to slabid_to_slab_map
 void add_slab_to_map(uint64_t slab_id, Slab *slab) {

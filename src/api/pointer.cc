@@ -102,8 +102,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     memset(&sge, 0, sizeof(sge));
     sge.addr = (uintptr_t)new_slab_addr;
     sge.length = slab_m->get_num_pages() * mm::page_size_;
-    // TODO: sge.lkey = new_slab->get_mr()->lkey;
-    // Add mr in slab metadata
+    sge.lkey = new_slab->lkey;
 
     ibv_send_wr wr;
     memset(&wr, 0, sizeof(wr));
@@ -113,7 +112,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     wr.opcode = IBV_WR_RDMA_READ;
     wr.send_flags = IBV_SEND_SIGNALED;
     wr.wr.rdma.remote_addr = (uint64_t)slab_m->get_start_addr();
-    // TODO: wr.wr.rdma.rkey = slab_m->get_mr()->rkey;
+    wr.wr.rdma.rkey = slab_m->rkey;
 
     ibv_send_wr *bad_wr = nullptr;
     if (ibv_post_send(qp, &wr, &bad_wr)) {
@@ -142,12 +141,12 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     // Remove slab from slabid_to_slab_map
     mm::remove_slab_from_map(remote_slab_id);
     // release remote slab
-        // mm::r_pageheap->release_slab(remote_node_id, slab_m);
+    mm::r_pageheaps[remote_node_id]->release_slab(slab_m);
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     uint32_t local_dereference_timeout = 500; // 500 us
-    uint32_t remote_dereference_timeout = 2000; // 1000 us
+    uint32_t remote_dereference_timeout = 2000; // 2000 us
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     while (true) {

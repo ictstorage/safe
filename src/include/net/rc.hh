@@ -15,6 +15,12 @@ struct QPConnectInfo {
   ibv_gid gid;
 } __attribute__((packed));
 
+struct RemoteSlabInfo {
+    uint64_t r_addr;
+    uint32_t lkey;
+    uint32_t rkey;
+}__attribute__((packed));
+
 class ReliableConnection {
 public:
   // If server_ip is "", the connection is a server and wait for client to
@@ -53,7 +59,7 @@ public:
   int get_buffer_size() { return buffer_size; }
 
 
-  uint64_t req_mem(size_t len);
+  RemoteSlabInfo req_mem(size_t len);
 
 private:
   ibv_qp *qp;

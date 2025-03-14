@@ -22,9 +22,13 @@ enum SlabStatus {
     TRANSFERRING,
 };
 
+// NOTE: slab id is a global unique id used outside of this class
+// It is embedded in the pointer content, for runtime to find Slab* by slab id
+// Slab id is assigned by the runtime, and should be unique
+// Only remote slab has slab id
 class Slab {
 public:
-    Slab(void *addr, size_t size, ibv_mr *mr) : start_addr(addr), num_pages(size), mr(mr) {
+    Slab(void *addr, size_t size, uint32_t lkey, uint32_t rkey, int node_id_) : start_addr(addr), num_pages(size), lkey(lkey), rkey(rkey), node_id_(node_id_) {
         stat = SlabStatus::FREE;
         bitmap = nullptr;
         pthread_spin_init(&bitmap_lock_, PTHREAD_PROCESS_PRIVATE);
@@ -53,6 +57,8 @@ public:
     // Status transition from FREE to LOCAL
     // and LOCAL to FREE must under pageheap lock
     // THREAD_LOCAL to CENTRAL_CACHE not need lock
+    // Allocate slab from remote node, REMOTE will be set
+    // and TRANSFERRING will be set when transferring slab
     void set_stat(SlabStatus s) {
         DEBUG_ASSERT(stat != s, "Slab status is already set");
         stat = s;
@@ -117,7 +123,8 @@ public:
         node_id_ = node_id;
     }
 
-    ibv_mr *mr = nullptr;
+    uint32_t lkey;
+    uint32_t rkey;
 
 private:
     void *start_addr;

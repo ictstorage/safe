@@ -1,10 +1,12 @@
 #include "mn/mn_runtime.hh"
-#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "net/net_resource.hh"
 #include "net/rc.hh"
 #include <cstdint>
 #include <sys/mman.h>
+#include <vector>
+
+std::vector<ibv_mr *> mrs;
 
 MNReply register_mem(size_t len) {
     // mmap len HUGE Page
@@ -21,11 +23,15 @@ MNReply register_mem(size_t len) {
         common::error("Failed to register memory region");
         return MNReply{MNTaskType::RegisterMemory, 0};
     }
+    mrs.push_back(mr);
     return MNReply{MNTaskType::RegisterMemory, (uint64_t)hugepage_addr};
 }
 
 void mn_rutime_destroy() {
     // TODO: RC destroy
+    for (auto mr : mrs) {
+        ibv_dereg_mr(mr);
+    }
     delete net::tl_net_res;
     net::GlobalNetResource::g_destroy();
 }
@@ -59,9 +65,14 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
 }
 
 
-int main() {
+int main(int argc, char *argv[]) {
 	common::info("Start MN runtime");
-    if (net::GlobalNetResource::g_init() != 0) {
+    std::string rdma_config_file = "";
+    if (argc > 1) {
+        rdma_config_file = argv[1];
+    }
+    common::info("RDMA config file: %s", rdma_config_file.c_str());
+    if (net::GlobalNetResource::g_init(rdma_config_file) != 0) {
         common::error("Failed to initialize RDMA (g_init)");
         return -1;
     }
