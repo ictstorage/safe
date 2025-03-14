@@ -51,7 +51,7 @@ public:
     // API
     //===================================================================
     // Object allocation timeout, us
-    uint32_t object_allocation_timeout = 1000;
+    uint32_t object_allocation_timeout = 2000;
     Granularity granularity = slab_granularity;
     //===================================================================
 
@@ -59,6 +59,9 @@ public:
     //===================================================================
     uint64_t least_register_mem_size = 1 * GiB;
     //===================================================================
+
+
+    bool local_only = false;
 
     SafeConfig(int argc, char** argv);
     ~SafeConfig(){};

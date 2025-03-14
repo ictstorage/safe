@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include "common/normal_list.hh"
+#include "mm/page.hh"
 #include "mm/pagemap.hh"
 #include "slab.hh"
 #include "common/macros.hh"
@@ -17,11 +18,11 @@ namespace mm {
 
 class PageHeap {
 public:
-    PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages, int node_id = -1)
+    PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages, bool local_only = false, int node_id = -1)
         : max_pages_usage_(max_pages_usage),
         max_small_slab_pages_(max_small_slab_pages), least_mmap_pages_(least_mmap_pages), mmapped_pages_(0),
-        free_pages_(0), pagemap(first_level_bit, second_level_bit), free_small_slab_lists(max_small_slab_pages_),
-        node_id_(node_id)
+        free_pages_(0), pagemap(first_level_bit, second_level_bit, search_mem_limit_for_merge / mm::page_size_), free_small_slab_lists(max_small_slab_pages_),
+        local_only(local_only), node_id_(node_id)
         {
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
             mmapped_area_ = new std::unordered_map<uint64_t, uint64_t>();
@@ -61,6 +62,7 @@ private:
     const uint64_t least_mmap_pages_; // 2MB hugepage default
     const uint64_t max_pages_usage_;
     const int node_id_; // -1 for local node, >= 0 for remote node
+    bool local_only; // Only used for local node
     std::vector<ibv_mr *> mrs; // Empty for remote node, mrs is stored in remote runtime
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;
@@ -74,6 +76,7 @@ private:
     // Defined in Carbink Paper.
     const uint32_t first_level_bit = 20;
     const uint32_t second_level_bit = 15;
+    const uint32_t search_mem_limit_for_merge = 2 * 1024 * 1024; // 2MB
     PageMap pagemap; // read without lock, write requires lock
 
     // Record the mmaped area.

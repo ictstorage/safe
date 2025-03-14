@@ -111,6 +111,7 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
             return nullptr;
         }
 
+        if (!local_only) {
         // Register mr for the memory.
         auto mr = ibv_reg_mr(net::g_net_res->get_pd(), hugepage_addr, memory_size,
         IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_WRITE);
@@ -121,6 +122,7 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
         mrs.push_back(mr);
         l_key = mr->lkey;
         r_key = mr->rkey;
+        }
     } else {
         // Get current rc to node_id_.
         auto rc = net::tl_net_res->rcs[node_id_];

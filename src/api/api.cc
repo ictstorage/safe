@@ -20,20 +20,32 @@ static uint32_t object_allocation_timeout;
 // Release after program exit
 static SafeConfig *config;
 std::vector<std::thread> filtering_threads;
+bool local_only = false;
 
 void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
 
-    net::GlobalNetResource::g_init();
+    local_only = config->local_only;
+    if (!local_only) {
+        net::GlobalNetResource::g_init();
+    }
+
+    object_allocation_timeout = config->object_allocation_timeout;
 
     // Create PageHeap
-    mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
-    int remote_nodes_num = net::g_net_res->remote_ips.size();
-    if (config->least_register_mem_size % mm::page_size_ != 0) {
-        DEBUG_PANIC("Least register memory size should be multiple of page size");
+    if (local_only) {
+        mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages, true);
+    } else {
+        mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
     }
-    for (int i = 0; i < remote_nodes_num; i++) {
-        mm::r_pageheaps.push_back(new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, i));
+    if (!local_only) {
+        int remote_nodes_num = net::g_net_res->remote_ips.size();
+        if (config->least_register_mem_size % mm::page_size_ != 0) {
+            DEBUG_PANIC("Least register memory size should be multiple of page size");
+        }
+        for (int i = 0; i < remote_nodes_num; i++) {
+            mm::r_pageheaps.push_back(new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, false, i));
+        }
     }
 
     reverse_pointer_map_init();
@@ -54,11 +66,13 @@ void safe_exit() {
 
     delete config;
     delete mm::l_pageheap;
-    for (auto &pageheap : mm::r_pageheaps) {
-        delete pageheap;
-    }
+    if (!local_only) {
+        for (auto &pageheap : mm::r_pageheaps) {
+            delete pageheap;
+        }
 
-    net::GlobalNetResource::g_destroy();
+        net::GlobalNetResource::g_destroy();
+    }
 }
 
 size_t safe_get_capacity() {
@@ -105,29 +119,35 @@ void sfree(RemotablePointer *rp) {
 void safe_mutator_register() {
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
 
-    net::tl_net_res = new net::ThreadLocalNetResource();
-    // Setup RC to remote nodes
-    for (int i = 0; i < net::g_net_res->remote_ips.size(); i++) {
-        if (net::g_net_res->first_connection[i] != nullptr) {
-            net::ReliableConnection *existing_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection[i]);
-            net::ReliableConnection *rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
-                net::g_net_res->recv_wr_depth, net::g_net_res->sge_num, net::g_net_res->sge_num,
-                net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, existing_rc);
-            net::tl_net_res->rcs.push_back(rc);
-        } else {
-            net::ReliableConnection *rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
-                net::g_net_res->recv_wr_depth, net::g_net_res->sge_num, net::g_net_res->sge_num,
-                net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, net::g_net_res->remote_ips[i]);
-            net::tl_net_res->rcs.push_back(rc);
-            DEBUG_ASSERT(net::g_net_res->first_connection[i] != nullptr, "First connection should be created now");
+    if (!local_only) {
+        net::tl_net_res = new net::ThreadLocalNetResource();
+        // Setup RC to remote nodes
+        for (int i = 0; i < net::g_net_res->remote_ips.size(); i++) {
+            if (net::g_net_res->first_connection[i] != nullptr) {
+                net::ReliableConnection *existing_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection[i]);
+                net::ReliableConnection *rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
+                    net::g_net_res->recv_wr_depth, net::g_net_res->sge_num, net::g_net_res->sge_num,
+                    net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, existing_rc);
+                net::tl_net_res->rcs.push_back(rc);
+            } else {
+                net::ReliableConnection *rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
+                    net::g_net_res->recv_wr_depth, net::g_net_res->sge_num, net::g_net_res->sge_num,
+                    net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, net::g_net_res->remote_ips[i]);
+                net::tl_net_res->rcs.push_back(rc);
+                DEBUG_ASSERT(net::g_net_res->first_connection[i] != nullptr, "First connection should be created now");
+            }
         }
     }
-
 }
 
 void safe_mutator_unregister() {
     delete mm::l_thread_slab_cache;
-    delete net::tl_net_res;
+    if (!local_only) {
+        for (auto rc : net::tl_net_res->rcs) {
+            delete rc;
+        }
+        delete net::tl_net_res;
+    }
 }
 
 } // namespace safe

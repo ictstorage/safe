@@ -11,6 +11,21 @@ namespace safe {
 TestConfig test_config;
 
 void SafeConfig::add_option(char short_name, std::string long_name, std::string desc, bool has_arg, int arg_no) {
+    if (short_name == ' ') {
+        for (auto i = options.begin(); i != options.end(); i++) {
+            if (i->long_name == long_name) {
+                common::error("Option %s already exists", long_name.c_str());
+                std::exit(1);
+            }
+
+            if (arg_no == i->arg_no) {
+                common::error("Argument number %d already exists", arg_no);
+                std::exit(1);
+            }
+        }
+        options.push_back(Option{short_name, long_name, desc, has_arg, arg_no});
+        return;
+    }
     for (auto i = options.begin(); i != options.end(); i++) {
         if (i->short_name == short_name || i->long_name == long_name) {
             common::error("Option %c or %s already exists", short_name, long_name.c_str());
@@ -30,6 +45,7 @@ void SafeConfig::add_options() {
     add_option('h', "help", "Print help message", false, 0);
     add_option('c', "capacity", "Capacity of local memory", true, 1);
     add_option('t', "threads_num", "Number of test threads", true, 2);
+    add_option(' ', "local_mm", "Use SAFE as a local memory allocator", false, 3);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -122,6 +138,9 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
             test_config.thread_num = std::stoi(cur_arg);
             break;
         }
+        case 3:
+            local_only = true;
+            break;
         default:
             common::error("Unknown option");
             std::exit(1);

@@ -66,9 +66,7 @@ uint64_t random_idx_generation(uint64_t limit) {
     return (*dist)(*gen) % (limit - 1);
 }
 
-void test_func() {
-    // Get current thread ID
-    auto tid = std::this_thread::get_id();
+void test_func(int tid) {
     common::info("Thread %lu start", tid);
 
     safe::safe_mutator_register();
@@ -94,6 +92,11 @@ void test_func() {
             objects.push_back(obj);
             obj->cancel_dereference();
             memory_usage.fetch_add(size);
+            static int c = 1;
+            if (tid == 0 && memory_usage.load() > c * 1 * GiB) {
+                common::info("Memory usage: %lu", memory_usage.load());
+                c++;
+            }
         } else {
             if (objects.size() == 0) {
                 continue;
@@ -138,7 +141,7 @@ int main(int argc, char **argv) {
     // Start 32 threads to test
     std::vector<std::thread> threads;
     for (int i = 0; i < threads_num; i++) {
-        threads.push_back(std::thread(test_func));
+        threads.push_back(std::thread(test_func, i));
     }
 
     // Wait for all threads to finish
