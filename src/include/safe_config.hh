@@ -55,6 +55,11 @@ public:
     Granularity granularity = slab_granularity;
     //===================================================================
 
+    // Remote Nodes Management
+    //===================================================================
+    uint64_t least_register_mem_size = 1 * GiB;
+    //===================================================================
+
     SafeConfig(int argc, char** argv);
     ~SafeConfig(){};
     DISALLOW_COPY_AND_MOVE(SafeConfig);
