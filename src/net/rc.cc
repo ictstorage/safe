@@ -43,7 +43,7 @@ static void recv_all(int sockfd, void* buffer, size_t length) {
 }
 
 // request memory from remote node
-uint64_t ReliableConnection::req_mem(size_t len) {
+RemoteSlabInfo ReliableConnection::req_mem(size_t len) {
     // Add a recv request
     ibv_sge recv_sge;
     ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
@@ -121,7 +121,7 @@ uint64_t ReliableConnection::req_mem(size_t len) {
 
     // Get remote memory address
     MNReply reply = *(MNReply *)recv_buf;
-    return (uint64_t)reply.remote_addr;
+    return {(uint64_t)reply.remote_slab.addr, reply.remote_slab.lkey, reply.remote_slab.rkey};
 }
 
 ReliableConnection::ReliableConnection(uint32_t max_send_wr,
@@ -133,6 +133,18 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     : max_send_wr(max_send_wr), max_recv_wr(max_recv_wr),
       max_send_sge(max_send_sge), max_recv_sge(max_recv_sge), send_cq(send_cq),
       recv_cq(recv_cq), remote_port(remote_port) {
+    // Find node_id by searching remote_ips
+    int remote_node_id = -1;
+    for (int i = 0; i < g_net_res->remote_ips.size(); i++) {
+        if (g_net_res->remote_ips[i] == server_ip) {
+            remote_node_id = i;
+            break;
+        }
+    }
+    if (remote_node_id == -1) {
+        common::error("Failed to find remote node ip in list: %s", server_ip.c_str());
+        exit(1);
+    }
     // Create a QP
     ibv_qp_init_attr qp_init_attr;
     memset(&qp_init_attr, 0, sizeof(qp_init_attr));
@@ -174,7 +186,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     local_qp_info.lid = g_net_res->get_port_attr().lid;
     local_qp_info.gid = g_net_res->get_gid();
     memset(&remote_qp_info, 0, sizeof(remote_qp_info));
-    DEBUG_ASSERT(g_net_res->first_connection == nullptr, "first_connection is not nullptr");
+    DEBUG_ASSERT(g_net_res->first_connection[remote_node_id] == nullptr, "first_connection is not nullptr");
     // Via socket
     int conn_fd = -1;
     if (server_ip == "") {
@@ -307,8 +319,8 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         exit(1);
     }
 
-    if (g_net_res->first_connection == nullptr) {
-        g_net_res->first_connection = this;
+    if (g_net_res->first_connection[remote_node_id] == nullptr) {
+        g_net_res->first_connection[remote_node_id] = this;
         common::debug("Initial Reliable Connection established");
     }
 }

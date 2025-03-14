@@ -38,7 +38,7 @@ public:
 
     std::string toString();
     // This connection will be used to exchange QP information with remote node
-    volatile ReliableConnection *first_connection = nullptr;
+    volatile ReliableConnection *first_connection[32]; // Assume at most 32 nodes
 
     int send_wr_depth = 4096;
     int recv_wr_depth = 4096;

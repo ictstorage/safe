@@ -5,6 +5,7 @@
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
+#include "net/rc.hh"
 #include "safe_config.hh"
 #include <chrono>
 #include <pthread.h>
@@ -99,10 +100,30 @@ void sfree(RemotablePointer *rp) {
 
 void safe_mutator_register() {
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
+
+    net::tl_net_res = new net::ThreadLocalNetResource();
+    // Setup RC to remote nodes
+    for (int i = 0; i < net::g_net_res->remote_ips.size(); i++) {
+        if (net::g_net_res->first_connection[i] != nullptr) {
+            net::ReliableConnection *existing_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection[i]);
+            net::ReliableConnection *rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
+                net::g_net_res->recv_wr_depth, net::g_net_res->sge_num, net::g_net_res->sge_num,
+                net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, existing_rc);
+            net::tl_net_res->rcs.push_back(rc);
+        } else {
+            net::ReliableConnection *rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
+                net::g_net_res->recv_wr_depth, net::g_net_res->sge_num, net::g_net_res->sge_num,
+                net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, net::g_net_res->remote_ips[i]);
+            net::tl_net_res->rcs.push_back(rc);
+            DEBUG_ASSERT(net::g_net_res->first_connection[i] != nullptr, "First connection should be created now");
+        }
+    }
+
 }
 
 void safe_mutator_unregister() {
     delete mm::l_thread_slab_cache;
+    delete net::tl_net_res;
 }
 
 } // namespace safe

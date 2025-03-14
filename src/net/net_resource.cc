@@ -19,7 +19,7 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
     // Parse rdma config file
     std::ifstream file(rdma_config_file);
     if (!file) {
-        common::error("Failed to open RDMA config file");
+        common::error("Failed to open RDMA config file: %s", rdma_config_file.c_str());
         std::exit(1);
     }
     std::string content((std::istreambuf_iterator<char>(file)),
@@ -176,6 +176,11 @@ ThreadLocalNetResource::~ThreadLocalNetResource() {
     // release cqs
     ibv_destroy_cq(send_cq);
     ibv_destroy_cq(recv_cq);
+
+    // destory all the QPs
+    for (auto &rc : rcs) {
+        delete rc;
+    }
 }
 
 } // namespace net
