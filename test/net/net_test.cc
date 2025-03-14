@@ -230,7 +230,7 @@ void test_1(){
 void test_2(){
     DEBUG_ASSERT(net::tl_net_res == nullptr, "tl_net_res is not nullptr");
     net::tl_net_res = new net::ThreadLocalNetResource();
-    net::ReliableConnection *ex_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection);
+    net::ReliableConnection *ex_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection[0]);
     net::ReliableConnection rc(4096, 4096, 16, 16, net::g_net_res->get_pd(),
     net::tl_net_res->send_cq, net::tl_net_res->recv_cq, ex_rc);
 }
@@ -264,7 +264,7 @@ int main(int argc, char **argv) {
             net::tl_net_res = new net::ThreadLocalNetResource();
             std::string server_ip = net::g_net_res->remote_ips[0];
             net::ReliableConnection rc(4096, 4096, 16, 16, net::g_net_res->get_pd(), net::tl_net_res->send_cq, net::tl_net_res->recv_cq, server_ip);
-            DEBUG_ASSERT(net::g_net_res->first_connection, "first_connection is nullptr");
+            DEBUG_ASSERT(net::g_net_res->first_connection[0], "first_connection is nullptr");
             std::thread t(test_2);
 
             t.join();
