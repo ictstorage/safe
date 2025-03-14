@@ -7,6 +7,30 @@
 #include <vector>
 
 std::vector<ibv_mr *> mrs;
+std::vector<net::ReliableConnection *> rcs;
+
+void send_initial_recv(net::ReliableConnection *cur_rc) {
+    ibv_sge recv_sge;
+    ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
+
+    memset(&recv_sge, 0, sizeof(recv_sge));
+    memset(&recv_wr, 0, sizeof(recv_wr));
+
+    recv_sge.addr = (uintptr_t)cur_rc->get_recv_buf();
+    recv_sge.length = cur_rc->get_buffer_size();
+    recv_sge.lkey = cur_rc->get_recv_mr()->lkey;
+
+    recv_wr.wr_id = net::tl_net_res->next_wr_id++;
+    net::tl_net_res->wrid_to_rc[recv_wr.wr_id] = cur_rc;
+    recv_wr.sg_list = &recv_sge;
+    recv_wr.num_sge = 1;
+
+    if (ibv_post_recv(cur_rc->get_qp(), &recv_wr, &bad_recv_wr)) {
+        std::cerr << "Failed to post receive request" << std::endl;
+        std::exit(1);
+    }
+}
+
 
 MNReply register_mem(size_t len) {
     // mmap len HUGE Page
@@ -24,13 +48,22 @@ MNReply register_mem(size_t len) {
         return MNReply{MNTaskType::RegisterMemory, 0};
     }
     mrs.push_back(mr);
-    return MNReply{MNTaskType::RegisterMemory, (uint64_t)hugepage_addr};
+    MNReply reply;
+    reply.task_type = MNTaskType::RegisterMemory;
+    reply.remote_slab.addr = (uint64_t)hugepage_addr;
+    reply.remote_slab.lkey = mr->lkey;
+    reply.remote_slab.rkey = mr->rkey;
+    return reply;
 }
 
 void mn_rutime_destroy() {
     // TODO: RC destroy
     for (auto mr : mrs) {
         ibv_dereg_mr(mr);
+    }
+
+    for (auto rc : rcs) {
+        delete rc;
     }
     delete net::tl_net_res;
     net::GlobalNetResource::g_destroy();
@@ -44,11 +77,12 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
             break;
         case MNTaskType::QPConnect: {
             common::info("QPConnect");
-            net::ReliableConnection new_rc(net::g_net_res->send_wr_depth,
+            net::ReliableConnection *new_rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
                 net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
                 net::g_net_res->sge_num, net::g_net_res->get_pd(),
                 net::tl_net_res->send_cq, net::tl_net_res->recv_cq, task.info, cur_rc);
-
+            send_initial_recv(new_rc);
+            rcs.push_back(new_rc);
             reply.task_type = MNTaskType::Empty; // No reply, replied in new_connect
             break;
         }
@@ -85,25 +119,7 @@ int main(int argc, char *argv[]) {
         net::tl_net_res->send_cq, net::tl_net_res->recv_cq, "");
 
     // Add a recv request
-    ibv_sge recv_sge;
-    ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
-
-    memset(&recv_sge, 0, sizeof(recv_sge));
-    memset(&recv_wr, 0, sizeof(recv_wr));
-
-    recv_sge.addr = (uintptr_t)first_rc.get_recv_buf();
-    recv_sge.length = first_rc.get_buffer_size();
-    recv_sge.lkey = first_rc.get_recv_mr()->lkey;
-
-    recv_wr.wr_id = net::tl_net_res->next_wr_id++;
-    net::tl_net_res->wrid_to_rc[recv_wr.wr_id] = &first_rc;
-    recv_wr.sg_list = &recv_sge;
-    recv_wr.num_sge = 1;
-
-    if (ibv_post_recv(first_rc.get_qp(), &recv_wr, &bad_recv_wr)) {
-        std::cerr << "Failed to post receive request" << std::endl;
-        std::exit(1);
-    }
+    send_initial_recv(&first_rc);
 
     while (true) {
         // Poll for completion
@@ -126,25 +142,7 @@ int main(int argc, char *argv[]) {
             std::exit(1);
         }
         // Add a recv request
-        ibv_sge recv_sge;
-        ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
-
-        memset(&recv_sge, 0, sizeof(recv_sge));
-        memset(&recv_wr, 0, sizeof(recv_wr));
-
-        recv_sge.addr = (uintptr_t)cur_rc->get_recv_buf();
-        recv_sge.length = cur_rc->get_buffer_size();
-        recv_sge.lkey = cur_rc->get_recv_mr()->lkey;
-
-        recv_wr.wr_id = net::tl_net_res->next_wr_id++;
-        net::tl_net_res->wrid_to_rc[recv_wr.wr_id] = cur_rc;
-        recv_wr.sg_list = &recv_sge;
-        recv_wr.num_sge = 1;
-
-        if (ibv_post_recv(cur_rc->get_qp(), &recv_wr, &bad_recv_wr)) {
-            std::cerr << "Failed to post receive request" << std::endl;
-            std::exit(1);
-        }
+        send_initial_recv(cur_rc);
 
         // Convert the received data to struct MNTask
         MNTask task = *(MNTask *)cur_rc->get_recv_buf();

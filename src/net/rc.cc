@@ -602,8 +602,6 @@ ReliableConnection::ReliableConnection(
     send_wr.opcode = IBV_WR_SEND;
     send_wr.send_flags = IBV_SEND_SIGNALED;
 
-    common::info("send len %lu", send_sge.length);
-
     if (ibv_post_send(existing_rc->get_qp(), &send_wr, &bad_send_wr)) {
         common::error("Failed to post send request");
         exit(1);
