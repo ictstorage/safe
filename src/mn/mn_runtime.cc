@@ -40,7 +40,7 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
     MNReply reply{MNTaskType::Empty, 0};
     switch (task.task_type) {
         case MNTaskType::RegisterMemory:
-            common::info("RegisterMemory: %lu", task.register_memory_size);
+            reply = register_mem(task.register_memory_size);
             break;
         case MNTaskType::QPConnect: {
             common::info("QPConnect");

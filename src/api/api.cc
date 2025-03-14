@@ -2,6 +2,7 @@
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "mm/filtering.hh"
+#include "mm/page.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
@@ -28,8 +29,11 @@ void safe_init(int argc, char **argv) {
     // Create PageHeap
     mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
     int remote_nodes_num = net::g_net_res->remote_ips.size();
+    if (config->least_register_mem_size % mm::page_size_ != 0) {
+        DEBUG_PANIC("Least register memory size should be multiple of page size");
+    }
     for (int i = 0; i < remote_nodes_num; i++) {
-        mm::r_pageheaps.push_back(new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_register_mem_size, i));
+        mm::r_pageheaps.push_back(new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, i));
     }
 
     reverse_pointer_map_init();

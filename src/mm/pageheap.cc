@@ -124,6 +124,10 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
         auto rc = net::tl_net_res->rcs[node_id_];
         // Send request to remote node.
         auto remote_slab_info = rc->req_mem(memory_size);
+        if (!remote_slab_info.r_addr) {
+            common::error("Failed to allocate hugepage with %d pages", aligned_num_pages);
+            return nullptr;
+        }
         hugepage_addr = (void *)(remote_slab_info.r_addr);
         l_key = remote_slab_info.lkey;
         r_key = remote_slab_info.rkey;
