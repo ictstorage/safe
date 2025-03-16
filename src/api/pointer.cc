@@ -19,11 +19,20 @@ pthread_spinlock_t reverse_pointer_map_lock;
 std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
 Granularity granularity = slab_granularity;
 
+// For object on remote node
+pthread_spinlock_t remote_reverse_pointer_map_lock;
+// Slab ID << 13 + Object Slot -> RemotablePointer *
+std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
+
 void reverse_pointer_map_init() {
     if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
         DEBUG_PANIC("Failed to initialize reverse pointer map lock");
     }
     reverse_pointer_map.clear();
+    if (pthread_spin_init(&remote_reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+        DEBUG_PANIC("Failed to initialize remote reverse pointer map lock");
+    }
+    remote_reverse_pointer_map.clear();
 }
 
 RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
@@ -134,7 +143,38 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
 
     // Set all remotablepointer in the slab to local
+    auto size_class = slab_m->get_size_class();
+    for (int i = 0; i < mm::size_map.get_object_num_per_slab(size_class); i++) {
+        // Get RemotablePointer * from remote_reverse_pointer_map
+        auto key = (remote_slab_id << 13) | i;
+        pthread_spin_lock(&remote_reverse_pointer_map_lock);
+        auto rp = remote_reverse_pointer_map[key];
+        remote_reverse_pointer_map.erase(key);
+        pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+        if (rp == nullptr) {
+            if (granularity == slab_granularity) {
+                DEBUG_PANIC("Failed to find RemotablePointer in remote_reverse_pointer_map");
+            } else {
+                continue;
+            }
+        }
+        // Set new pointer
+        auto obj_new_addr = reinterpret_cast<uint64_t>(new_slab_addr) + i * mm::size_map.class_to_size(size_class);
+        auto new_pointer_content = obj_new_addr & address_mask;
+        new_pointer_content = set_hotness_byte(new_pointer_content, 1);
+        new_pointer_content |= present_mask;
+        auto res = rp->cas_pointer(rp->load_pointer(), new_pointer_content);
+        if (!res) {
+            DEBUG_PANIC("Failed to set pointer content");
+        }
+        pthread_spin_lock(&reverse_pointer_map_lock);
+        reverse_pointer_map[reinterpret_cast<void*>(obj_new_addr)] = rp;
+        pthread_spin_unlock(&reverse_pointer_map_lock);
+
     // Set bitmap in slab metadata
+        new_slab->mark_slot(i);
+    }
+
     // Add slab back to global slab list
     mm::global_slab_cache.push_back_small_object_slab(slab_m->get_size_class(), new_slab);
     // Remove slab from slabid_to_slab_map

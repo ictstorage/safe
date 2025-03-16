@@ -100,6 +100,9 @@ private:
 
 extern pthread_spinlock_t reverse_pointer_map_lock;
 extern std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
+extern pthread_spinlock_t remote_reverse_pointer_map_lock;
+// Slab ID << 13 + Object Slot -> RemotablePointer *
+extern std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
 void reverse_pointer_map_init();
 
 } // namespace safe
