@@ -143,9 +143,6 @@ void safe_mutator_register() {
 void safe_mutator_unregister() {
     delete mm::l_thread_slab_cache;
     if (!local_only) {
-        for (auto rc : net::tl_net_res->rcs) {
-            delete rc;
-        }
         delete net::tl_net_res;
     }
 }
