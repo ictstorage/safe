@@ -171,7 +171,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         reverse_pointer_map[reinterpret_cast<void*>(obj_new_addr)] = rp;
         pthread_spin_unlock(&reverse_pointer_map_lock);
 
-    // Set bitmap in slab metadata
+        // Set bitmap in slab metadata
         new_slab->mark_slot(i);
     }
 
@@ -197,6 +197,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
         if (!(_rp & present_mask)) {
             uint64_t slab_id = _rp & slab_id_mask;
             fetch_remote_slab(slab_id, start, remote_dereference_timeout);
+            start = std::chrono::high_resolution_clock::now();
             continue;
         }
 
