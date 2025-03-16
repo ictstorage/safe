@@ -44,7 +44,8 @@ MNReply register_mem(size_t len) {
     ibv_mr *mr = ibv_reg_mr(net::g_net_res->get_pd(), hugepage_addr, len,
                             IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ);
     if (mr == nullptr) {
-        common::error("Failed to register memory region");
+        // One of the reg_mr fail reason is numactl membind node wrong.
+        common::error("Failed to register memory region, errno: %d", errno);
         return MNReply{MNTaskType::RegisterMemory, 0};
     }
     mrs.push_back(mr);
