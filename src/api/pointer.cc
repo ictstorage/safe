@@ -89,7 +89,6 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
     auto new_slab = mm::l_pageheap->allocate_slab(slab_m->get_num_pages());
-    new_slab->set_stat(mm::SlabStatus::THREAD_LOCAL);
     new_slab->set_size_class(slab_m->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
     // Swap in the slab
