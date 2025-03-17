@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <sys/types.h>
 #include "mm/mm.hh"
+#include "mm/slab.hh"
 #include "net/net_resource.hh"
 
 namespace safe {
@@ -79,7 +80,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
                        uint32_t remote_dereference_timeout) {
     // Get slab metadata from slabid_to_slab_map
     auto slab_m = mm::find_slab(remote_slab_id);
-    if (slab_m == nullptr || slab_m->get_stat() == mm::SlabStatus::FREE || slab_m->get_stat() == mm::SlabStatus::TRANSFERRING) {
+    if (slab_m == nullptr) {
         // If slab transfering or free, wait until P bit is set
         while (true) {
             auto _rp = pointer_.load();
@@ -95,6 +96,22 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     }
 
     // If not, start transferring slab
+    int expected = 0;
+    auto cas_res = slab_m->remote_access_count.compare_exchange_strong(expected, 1);
+    if (!cas_res) {
+        // If slab is transferring, wait until P bit is set
+        while (true) {
+            auto _rp = pointer_.load();
+            if (_rp & present_mask) {
+                break;
+            }
+            if (check_timeout(start, remote_dereference_timeout)) {
+                DEBUG_PANIC("Remote Dereference timeout");
+                return;
+            }
+        }
+        return;
+    }
     slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
     mm::Slab *new_slab;
@@ -197,7 +214,9 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     uint32_t local_dereference_timeout = 500; // 500 us
-    uint32_t remote_dereference_timeout = 2000; // 2000 us
+    // TODO: Why remote dereference time is so long?
+    // Track all dereference time more than 5s, and find the root cause
+    uint32_t remote_dereference_timeout = 10000000; // 2000 us
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     while (true) {
@@ -311,6 +330,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
 void RemotablePointer::cancel_dereference() {
     // Clear A bit
     uint64_t _rp = pointer_.load();
+    DEBUG_ASSERT(_rp & access_mask, "Access bit should be set");
     auto res = cas_pointer(_rp, _rp & ~access_mask);
     if (!res) {
         DEBUG_PANIC("Cancel dereference failed");

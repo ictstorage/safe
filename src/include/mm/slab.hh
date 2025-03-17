@@ -33,6 +33,7 @@ public:
         stat = SlabStatus::FREE;
         bitmap = nullptr;
         pthread_spin_init(&bitmap_lock_, PTHREAD_PROCESS_PRIVATE);
+        remote_access_count.store(0);
     }
     ~Slab() {
         if (bitmap != nullptr) {
@@ -41,6 +42,8 @@ public:
         pthread_spin_destroy(&bitmap_lock_);
     }
     DISALLOW_COPY_AND_MOVE(Slab);
+
+    std::atomic<int> remote_access_count;
 
     SlabStatus get_stat() const {
         return stat;
@@ -69,6 +72,10 @@ public:
             }
             bitmap = nullptr;
             object_slot_num_per_slab_ = 0;
+        }
+
+        if (s == SlabStatus::REMOTE) {
+            remote_access_count.store(0);
         }
     }
 
