@@ -1,6 +1,7 @@
 #ifndef SLAB_HH
 #define SLAB_HH
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>

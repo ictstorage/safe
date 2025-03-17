@@ -86,6 +86,10 @@ public:
         return true;
     }
 
+    uint32_t get_size_class() {
+        return size_class_;
+    }
+
 private:
     std::atomic<uint64_t> pointer_;
     // Should get from slab metadata, store in here for simplicity.

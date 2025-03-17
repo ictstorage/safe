@@ -52,6 +52,8 @@ void Filtering::filtering_one_size_class(int size_class) {
         }
 
         filtered_pages += slab->get_num_pages();
+        //=========================================================================================================
+        // SPECIAL CASE: slab with only one object
         if (size_map.get_object_num_per_slab(size_class) == 1) {
             void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()));
             pthread_spin_lock(&safe::reverse_pointer_map_lock);
@@ -113,6 +115,8 @@ void Filtering::filtering_one_size_class(int size_class) {
             }
             continue;
         }
+        // END SPECIAL CASE
+        //=========================================================================================================
 
         for (int j = 0; j < size_map.get_object_num_per_slab(size_class); j++) {
             // Check if the object is free
@@ -158,7 +162,10 @@ void Filtering::filtering_one_size_class(int size_class) {
                 hotness = safe::RemotablePointer::get_hotness_byte(pointer_content);
                 DEBUG_ASSERT(hotness <= 0xFFULL, "Hotness byte overflow");
                 obj_addr = reinterpret_cast<void*>((pointer_content & safe::RemotablePointer::address_mask) | safe::RemotablePointer::address_prefix);
-                DEBUG_ASSERT(obj_addr == object_addr, "Object address inconsistent");
+                if (obj_addr != object_addr) {
+                    common::error("Filtering object address inconsistent, actual addr: %p, pointer: %p", object_addr, obj_addr);
+                    DEBUG_PANIC("Filtering object address inconsistent");
+                }
                 break;
             }
 
@@ -174,6 +181,7 @@ void Filtering::filtering_one_size_class(int size_class) {
 
                 if (hot_buffer_[size_class] == nullptr) {
                     hot_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                    DEBUG_ASSERT(hot_buffer_[size_class], "Failed to allocate hot buffer");
                     hot_buffer_[size_class]->set_stat(SlabStatus::HOT);
                     hot_buffer_[size_class]->set_size_class(size_class);
                     hot_buffer_next_pos_[size_class] = 0;
@@ -195,6 +203,7 @@ void Filtering::filtering_one_size_class(int size_class) {
 
                 if (cold_buffer_[size_class] == nullptr) {
                     cold_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                    DEBUG_ASSERT(cold_buffer_[size_class], "Failed to allocate cold buffer");
                     cold_buffer_[size_class]->set_stat(SlabStatus::COLD);
                     cold_buffer_[size_class]->set_size_class(size_class);
                     cold_buffer_next_pos_[size_class] = 0;

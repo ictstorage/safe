@@ -223,8 +223,7 @@ Slab *PageHeap::try_merge_left_slab(Slab *slab) {
 
     // Merge the two slabs.
     if(slab->lkey != left_slab->lkey) {
-        common::error("Merging slabs with different MRs");
-        DEBUG_PANIC("Merging slabs with different MRs");
+        return slab;
     }
 
     // Merge the two slabs.
@@ -265,8 +264,7 @@ Slab *PageHeap::try_merge_right_slab(Slab *slab) {
 
     // Merge the two slabs.
     if(slab->lkey != r_slab->lkey) {
-        common::error("Merging slabs with different MRs");
-        DEBUG_PANIC("Merging slabs with different MRs");
+        return slab;
     }
 
     auto new_slab = new Slab(slab->get_start_addr(), r_slab->get_num_pages() + slab->get_num_pages(), slab->lkey, slab->rkey, slab->get_node_id());
@@ -289,7 +287,6 @@ void PageHeap::release_slab(Slab *slab) {
     pthread_spin_lock(&pageheap_lock);
     slab->set_stat(SlabStatus::FREE);
     free_pages_ += slab->get_num_pages();
-    // TODO: 测一下合并的深度
     auto merged_slab = merge_adjacent_slabs(slab);
     if (merged_slab->get_num_pages() > max_small_slab_pages_) {
         free_large_slab_set.insert(merged_slab);

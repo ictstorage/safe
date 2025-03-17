@@ -97,7 +97,16 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     // If not, start transferring slab
     slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
-    auto new_slab = mm::l_pageheap->allocate_slab(slab_m->get_num_pages());
+    mm::Slab *new_slab;
+    while (true) {
+        new_slab = mm::l_pageheap->allocate_slab(slab_m->get_num_pages());
+        if (new_slab != nullptr) {
+            break;
+        }
+        if (check_timeout(start, remote_dereference_timeout)) {
+            DEBUG_PANIC("Allocate slab too long in remote dereference");
+        }
+    }
     new_slab->set_size_class(slab_m->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
     // Swap in the slab
@@ -148,25 +157,28 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         // Get RemotablePointer * from remote_reverse_pointer_map
         auto key = (remote_slab_id << 13) | i;
         pthread_spin_lock(&remote_reverse_pointer_map_lock);
-        auto rp = remote_reverse_pointer_map[key];
+        auto it = remote_reverse_pointer_map.find(key);
+        if (it == remote_reverse_pointer_map.end()) {
+            if (granularity == slab_granularity) {
+                common::error("Failed to find RemotablePointer in remote_reverse_pointer_map, key %lu", key);
+                DEBUG_PANIC("Failed to find RemotablePointer in remote_reverse_pointer_map");
+            }
+            pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+            continue;
+        }
+        auto rp = it->second;
         remote_reverse_pointer_map.erase(key);
         pthread_spin_unlock(&remote_reverse_pointer_map_lock);
-        if (rp == nullptr) {
-            if (granularity == slab_granularity) {
-                DEBUG_PANIC("Failed to find RemotablePointer in remote_reverse_pointer_map");
-            } else {
-                continue;
-            }
-        }
         // Set new pointer
         auto obj_new_addr = reinterpret_cast<uint64_t>(new_slab_addr) + i * mm::size_map.class_to_size(size_class);
         auto new_pointer_content = obj_new_addr & address_mask;
-        new_pointer_content = set_hotness_byte(new_pointer_content, 1);
         new_pointer_content |= present_mask;
         auto res = rp->cas_pointer(rp->load_pointer(), new_pointer_content);
         if (!res) {
             DEBUG_PANIC("Failed to set pointer content");
         }
+        // Use store instead of cas
+        // rp->pointer_.store(new_pointer_content);
         pthread_spin_lock(&reverse_pointer_map_lock);
         reverse_pointer_map[reinterpret_cast<void*>(obj_new_addr)] = rp;
         pthread_spin_unlock(&reverse_pointer_map_lock);

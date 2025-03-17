@@ -58,7 +58,6 @@ MNReply register_mem(size_t len) {
 }
 
 void mn_rutime_destroy() {
-    // TODO: RC destroy
     for (auto mr : mrs) {
         ibv_dereg_mr(mr);
     }
