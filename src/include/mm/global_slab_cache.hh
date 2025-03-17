@@ -150,23 +150,26 @@ public:
         printf("\n");
     }
 
-    // Search a cold slab from the global slab list from head.
-    // If found, return it.
+    // Search a batch of cold slabs from the global slab list from head.
+    // If found, put slab list into Slab **batch.
     // Else, return nullptr.
-    // Slab *search_cold_small_object_slab(uint32_t size_class) {
-    //     pthread_spin_lock(&small_object_slab_locks_[size_class]);
-    //     auto slab = small_object_slab_lists_[size_class].get_head();
-    //     while (slab != nullptr) {
-    //         if (slab->get_stat() == SlabStatus::FREE) {
-    //             small_object_slab_lists_[size_class].remove(slab);
-    //             pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-    //             return slab;
-    //         }
-    //         slab = slab->get_next();
-    //     }
-    //     pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-    //     return slab;
-    // }
+    bool search_cold_small_object_slab_batch(uint32_t size_class, int max_batch_num, Slab **batch, int *batch_num, uint32_t timeout) {
+        pthread_spin_lock(&small_object_slab_locks_[size_class]);
+        auto start = std::chrono::high_resolution_clock::now();
+        // auto slab_listnode = small_object_slab_lists_[size_class].get_head();
+        // TODO: Implement search_cold_small_object_slab_batch
+        // while (slab_listnode != nullptr) {
+        //     if (slab->get_data()->get_stat() == SlabStatus::COLD) {
+        //         small_object_slab_lists_[size_class].remove(slab->get_data());
+        //         pthread_spin_unlock(&small_object_slab_locks_[size_class]);
+        //         return slab->get_data();
+        //     }
+        //     slab = slab->get_next();
+        // }
+        // pthread_spin_unlock(&small_object_slab_locks_[size_class]);
+        // return nullptr;
+        return false;
+    }
 
     void update_statistics(Slab *slab, uint32_t size_class, bool add) {
         if (add) {

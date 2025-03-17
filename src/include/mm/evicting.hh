@@ -2,11 +2,16 @@
 #define MM_EVICTING_HH
 
 #include "common/macros.hh"
+#include "mm/slab.hh"
+
 namespace mm {
 
 class Evicting {
 public:
-    Evicting();
+    Evicting(int max_batch_num_) {
+        max_batch_num = max_batch_num_;
+        cold_slabs_batch = new Slab*[max_batch_num];
+    }
     ~Evicting();
     DISALLOW_COPY_AND_MOVE(Evicting);
 
@@ -15,6 +20,10 @@ public:
 
 private:
     void evicting_one_size_class(int size_class);
+    void evict_cold_slab(Slab *slab, Slab *remote_slab);
+
+    Slab **cold_slabs_batch;
+    int max_batch_num;
 
 };
 
