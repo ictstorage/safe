@@ -3,6 +3,7 @@
 
 #include "common/macros.hh"
 #include "mm/slab.hh"
+#include <sys/types.h>
 
 namespace mm {
 
@@ -20,7 +21,7 @@ public:
 
 private:
     void evicting_one_size_class(int size_class);
-    void evict_cold_slab(Slab *slab, Slab *remote_slab);
+    void evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_slab_id);
 
     Slab **cold_slabs_batch;
     int max_batch_num;

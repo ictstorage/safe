@@ -1,8 +1,16 @@
 #include "mm/evicting.hh"
+#include "api/pointer.hh"
+#include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include "mm/mm.hh"
+#include "net/net_resource.hh"
+#include <cstdint>
+#include <pthread.h>
+#include <sys/types.h>
+#include <vector>
 
 namespace mm {
 
@@ -50,9 +58,11 @@ void Evicting::evicting_one_size_class(int size_class) {
                 return;
             }
             remote_slab->set_size_class(size_class);
+            auto r_slab_id = get_new_remote_slab_id();
+            add_slab_to_map(r_slab_id, remote_slab);
 
             // Evict cold slab to remote node
-            evict_cold_slab(cold_slabs_batch[i], remote_slab);
+            evict_cold_slab(cold_slabs_batch[i], remote_slab, r_slab_id);
             // Return the slab to pageheap
             l_pageheap->release_slab(cold_slabs_batch[i]);
             if (evicting_termination) {return;}
@@ -60,8 +70,108 @@ void Evicting::evicting_one_size_class(int size_class) {
     }
 }
 
-void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab) {
+void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_slab_id) {
+    // Set E bit to every RemotablePointer in the slab
+    auto size_class = slab->get_size_class();
+    auto object_num = size_map.get_object_num_per_slab(size_class);
+    std::vector<safe::RemotablePointer*> rps;
+    std::vector<uint64_t> e_pointer_contents; // Pointer contents with E bit set
+    rps.resize(object_num);
+    e_pointer_contents.resize(object_num);
+
+    for (int i = 0; i < object_num; i++) {
+        // Get RemotablePointer from reverse_pointer_map
+        pthread_spin_lock(&safe::reverse_pointer_map_lock);
+        void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
+        auto it = safe::reverse_pointer_map.find(obj_addr);
+        if (it == safe::reverse_pointer_map.end()) {
+            DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
+            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            continue;
+        }
+        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+        auto rp = it->second;
+        rps[i] = rp;
+
+        // Set E bit
+        while (true) {
+            auto pointer_content = rp->load_pointer();
+            if (pointer_content & safe::RemotablePointer::evicting_mask || pointer_content & safe::RemotablePointer::moving_mask) {
+                DEBUG_PANIC("M/E bit should not be set");
+            }
+
+            auto new_pointer_content = pointer_content | safe::RemotablePointer::evicting_mask;
+            if (!rp->cas_pointer(pointer_content, new_pointer_content)) {
+                continue;
+            }
+            e_pointer_contents[i] = new_pointer_content;
+            break;
+        }
+    }
     // Evict cold slab to remote node
+    auto remote_node_id = remote_slab->get_node_id();
+    auto rc = net::tl_net_res->rcs[remote_node_id];
+    ibv_qp *qp = rc->get_qp();
+    ibv_sge sge;
+    memset(&sge, 0, sizeof(sge));
+    sge.addr = (uintptr_t)slab->get_start_addr();
+    sge.length = slab->get_num_pages() * mm::page_size_;
+    sge.lkey = slab->lkey;
+
+    ibv_send_wr wr;
+    memset(&wr, 0, sizeof(wr));
+    wr.wr_id = net::tl_net_res->next_wr_id++;
+    wr.sg_list = &sge;
+    wr.num_sge = 1;
+    wr.opcode = IBV_WR_RDMA_WRITE;
+    wr.send_flags = IBV_SEND_SIGNALED;
+    wr.wr.rdma.remote_addr = (uint64_t)remote_slab->get_start_addr();
+    wr.wr.rdma.rkey = remote_slab->rkey;
+    ibv_send_wr *bad_wr = nullptr;
+    if (ibv_post_send(qp, &wr, &bad_wr)) {
+        DEBUG_PANIC("Failed to post send request");
+    }
+    ibv_wc wc;
+    int poll_result;
+    do {
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc);
+    } while (poll_result == 0);
+    if (poll_result < 0) {
+        DEBUG_PANIC("Failed to poll send cq");
+    }
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+
+    // Update RemotablePointers to remote slab
+    for (int i = 0; i < object_num; i++) {
+        // Set remote_reverse_pointer_map before setting RemotablePointer
+        auto rp = rps[i];
+        auto key = (remote_slab_id << 13) | i;
+        pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
+        safe::remote_reverse_pointer_map[key] = rp;
+        pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+
+        uint64_t r_pointer_content = 0;
+        // Set the object slot to the slab id.
+        r_pointer_content = safe::RemotablePointer::set_slab_id(r_pointer_content, remote_slab_id);
+        // Set the object slot to the object slot.
+        r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, i);
+        auto res = rp->cas_pointer(e_pointer_contents[i], r_pointer_content);
+        if (!res) {
+            common::debug("Accessing during evicting");
+            continue;
+        }
+
+        // Set reverse_pointer_map
+        pthread_spin_lock(&safe::reverse_pointer_map_lock);
+        void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
+        safe::reverse_pointer_map.erase(obj_addr);
+        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+    }
+
 }
 
 
