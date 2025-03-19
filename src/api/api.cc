@@ -1,6 +1,7 @@
 #include "api/api.hh"
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
+#include "mm/evicting.hh"
 #include "mm/filtering.hh"
 #include "mm/page.hh"
 #include "mm/sizemap.hh"
@@ -20,6 +21,7 @@ static uint32_t object_allocation_timeout;
 // Release after program exit
 static SafeConfig *config;
 std::vector<std::thread> filtering_threads;
+std::vector<std::thread> evicting_threads;
 bool local_only = false;
 
 void safe_init(int argc, char **argv) {
@@ -54,6 +56,13 @@ void safe_init(int argc, char **argv) {
     // Start filtering threads
     for (int i = 0; i < config->filtering_threads_num; i++) {
         filtering_threads.push_back(std::thread(mm::Filtering::filtering_execute, config->interval_us));
+    }
+
+    // Start evicting thread
+    if (!local_only) {
+        for (int i = 0; i < config->evict_threads_num; i++) {
+            evicting_threads.push_back(std::thread(mm::Evicting::evicting_execute));
+        }
     }
 }
 

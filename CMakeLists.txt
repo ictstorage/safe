@@ -21,7 +21,7 @@ foreach(TEST_SOURCE ${TEST_SOURCES})
     string(REPLACE "${CMAKE_SOURCE_DIR}/test" "${CMAKE_BINARY_DIR}/test" TEST_OUTPUT_DIR ${TEST_DIR})
     add_executable(${TEST_NAME} ${TEST_SOURCE})
     set_target_properties(${TEST_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${TEST_OUTPUT_DIR})
-    target_link_libraries(${TEST_NAME} ${PROJECT_NAME} pthread ibverbs)
+    target_link_libraries(${TEST_NAME} ${PROJECT_NAME} pthread ibverbs isal)
 endforeach()
 
 # Add mn_runtime executable file
