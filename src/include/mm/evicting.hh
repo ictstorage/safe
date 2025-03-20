@@ -7,6 +7,9 @@
 
 namespace mm {
 
+
+extern volatile int evicting_termination;
+
 class Evicting {
 public:
     Evicting(int max_batch_num_) {
@@ -18,6 +21,10 @@ public:
 
     // Execute evicting
     static void evicting_execute();
+
+    static void terminate() {
+        evicting_termination = 1;
+    }
 
 private:
     void evicting_one_size_class(int size_class);

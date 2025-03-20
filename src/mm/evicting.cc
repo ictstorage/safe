@@ -1,4 +1,5 @@
 #include "mm/evicting.hh"
+#include "api/api.hh"
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
@@ -18,6 +19,7 @@ thread_local Evicting *evicting_instance = nullptr;
 volatile int evicting_termination = 0;
 
 void Evicting::evicting_execute() {
+    safe::safe_mutator_register();
     int max_batch_num_ = 256;
     evicting_instance = new Evicting(max_batch_num_);
 
@@ -28,7 +30,7 @@ void Evicting::evicting_execute() {
             if (evicting_termination) {return;}
         }
     }
-
+    safe::safe_mutator_register();
 }
 
 /*

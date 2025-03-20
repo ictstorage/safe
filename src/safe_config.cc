@@ -46,6 +46,7 @@ void SafeConfig::add_options() {
     add_option('c', "capacity", "Capacity of local memory", true, 1);
     add_option('t', "threads_num", "Number of test threads", true, 2);
     add_option(' ', "local_mm", "Use SAFE as a local memory allocator", false, 3);
+    add_option('r', "remote_capacity", "Capacity of remote memory", true, 4);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -131,7 +132,7 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 common::error("Capacity should be less than 50GiB");
                 std::exit(1);
             }
-            max_pages_usage = capacity >> mm::page_shift_;
+            max_pages_usage_local = capacity >> mm::page_shift_;
             break;
         }
         case 2: {
@@ -141,6 +142,28 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
         case 3:
             local_only = true;
             break;
+        case 4: {
+            if (local_only) {
+                common::error("Remote memory is not needed when using SAFE as a local memory allocator");
+                std::exit(1);
+            }
+            common::info("Capacity of Remote Memory is %s", cur_arg.c_str());
+            auto capacity = common::parse_size(cur_arg);
+            if (capacity < 2 * MiB) {
+                common::error("Capacity should be larger than 2MiB");
+                std::exit(1);
+            }
+            if (capacity % 1 * GiB != 0) {
+                common::error("Capacity should be multiple of 1GiB");
+                std::exit(1);
+            }
+            if (capacity > 300 * GiB) {
+                common::error("Capacity should be less than 50GiB");
+                std::exit(1);
+            }
+            max_pages_usage_remote = capacity >> mm::page_shift_;
+            break;
+        }
         default:
             common::error("Unknown option");
             std::exit(1);
@@ -148,8 +171,13 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
 }
 
 void SafeConfig::check_options() {
-    if (max_pages_usage == 0) {
+    if (max_pages_usage_local == 0) {
         common::error("Capacity of Local Memory is not set");
+        std::exit(1);
+    }
+
+    if (max_pages_usage_remote == 0 && !local_only) {
+        common::error("Capacity of Remote Memory is not set");
         std::exit(1);
     }
 

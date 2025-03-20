@@ -63,6 +63,9 @@ RemotablePointer::~RemotablePointer() {
     free();
 }
 
+// TODO: Check timeout every 1000 cycles in the loop
+// to avoid too many system calls
+
 bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_t timeout) {
     auto end = std::chrono::high_resolution_clock::now();
     // get elapsed time in us

@@ -92,12 +92,16 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
 
     // If no available slab is found, request system.
     // If system hugepages used up, return nullptr.
-    if (mmapped_pages_ + num_pages > max_pages_usage_) {
-        return nullptr;
-    }
 
     // Align to min_mmap_pages_
     auto aligned_num_pages = num_pages % least_mmap_pages_ == 0 ? num_pages : (num_pages / least_mmap_pages_+ 1) * least_mmap_pages_;
+
+    if (mmapped_pages_ + aligned_num_pages > max_pages_usage_) {
+        common::info("System hugepages used up, mmapped_pages_: %d, num_pages: %d, max_pages_usage_: %d",
+                     mmapped_pages_, aligned_num_pages, max_pages_usage_);
+        return nullptr;
+    }
+
     auto memory_size = aligned_num_pages * mm::page_size_;
     void *hugepage_addr = nullptr;
     uint32_t l_key = 0, r_key = 0;

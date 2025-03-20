@@ -166,7 +166,7 @@ public:
         //     }
         //     slab = slab->get_next();
         // }
-        // pthread_spin_unlock(&small_object_slab_locks_[size_class]);
+        pthread_spin_unlock(&small_object_slab_locks_[size_class]);
         // return nullptr;
         return false;
     }

@@ -10,6 +10,7 @@
 #include "net/rc.hh"
 #include "safe_config.hh"
 #include <chrono>
+#include <mutex>
 #include <pthread.h>
 #include <thread>
 #include <vector>
@@ -24,6 +25,8 @@ std::vector<std::thread> filtering_threads;
 std::vector<std::thread> evicting_threads;
 bool local_only = false;
 
+std::mutex rc_init_lock;
+
 void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
 
@@ -34,19 +37,22 @@ void safe_init(int argc, char **argv) {
 
     object_allocation_timeout = config->object_allocation_timeout;
 
+    auto l_capacity = config->max_pages_usage_local;
+
     // Create PageHeap
     if (local_only) {
-        mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages, true);
+        mm::l_pageheap = new mm::PageHeap(l_capacity, config->max_small_slab_pages, config->least_mmap_pages, true);
     } else {
-        mm::l_pageheap = new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_mmap_pages);
+        mm::l_pageheap = new mm::PageHeap(l_capacity, config->max_small_slab_pages, config->least_mmap_pages);
     }
     if (!local_only) {
         int remote_nodes_num = net::g_net_res->remote_ips.size();
+        auto r_capacity_per_node= config->max_pages_usage_remote / remote_nodes_num;
         if (config->least_register_mem_size % mm::page_size_ != 0) {
             DEBUG_PANIC("Least register memory size should be multiple of page size");
         }
         for (int i = 0; i < remote_nodes_num; i++) {
-            mm::r_pageheaps.push_back(new mm::PageHeap(config->max_pages_usage, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, false, i));
+            mm::r_pageheaps.push_back(new mm::PageHeap(r_capacity_per_node, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, false, i));
         }
     }
 
@@ -73,6 +79,11 @@ void safe_exit() {
         t.join();
     }
 
+    mm::Evicting::terminate();
+    for (auto &t : evicting_threads) {
+        t.join();
+    }
+
     delete config;
     delete mm::l_pageheap;
     if (!local_only) {
@@ -85,8 +96,11 @@ void safe_exit() {
 }
 
 size_t safe_get_capacity() {
-    // TODO: Add remote memory space
-    return mm::l_pageheap->get_capacity();
+    auto capacity = mm::l_pageheap->get_capacity();
+    for (auto &pageheap : mm::r_pageheaps) {
+        capacity += pageheap->get_capacity();
+    }
+    return capacity;
 }
 
 RemotablePointer *salloc(size_t size) {
@@ -131,6 +145,7 @@ void safe_mutator_register() {
     if (!local_only) {
         net::tl_net_res = new net::ThreadLocalNetResource();
         // Setup RC to remote nodes
+        safe::rc_init_lock.lock();
         for (int i = 0; i < net::g_net_res->remote_ips.size(); i++) {
             if (net::g_net_res->first_connection[i] != nullptr) {
                 net::ReliableConnection *existing_rc = const_cast<net::ReliableConnection *>(net::g_net_res->first_connection[i]);
@@ -146,6 +161,7 @@ void safe_mutator_register() {
                 DEBUG_ASSERT(net::g_net_res->first_connection[i] != nullptr, "First connection should be created now");
             }
         }
+        safe::rc_init_lock.unlock();
     }
 }
 

@@ -29,15 +29,18 @@ class SafeConfig {
 public:
     // PageHeap
     //===================================================================
-    // Maximum pages usage
-    uint64_t max_pages_usage;
+    // Maximum pages usage in local memory.
+    uint64_t max_pages_usage_local;
+
+    // Maximum pages usage in remote memory.
+    uint64_t max_pages_usage_remote;
 
     // Small slabs are less or equal than max_small_slab_pages
     // Use 1MB(128 8KiB pages) default.
     uint32_t max_small_slab_pages = 128;
 
     // Least pages mmapped one time.
-    uint32_t least_mmap_pages = 2 * MiB;
+    uint32_t least_mmap_pages = 2 * MiB / mm::page_size_;
     //===================================================================
 
     // Filtering
