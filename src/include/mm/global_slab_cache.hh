@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <pthread.h>
+#include <vector>
 
 namespace mm {
 
@@ -26,6 +27,12 @@ public:
         small_object_slab_locks_ = new pthread_spinlock_t[size_map.get_size_class_num()];
         for (int i = 0; i < size_map.get_size_class_num(); i++) {
             pthread_spin_init(&small_object_slab_locks_[i], PTHREAD_PROCESS_PRIVATE);
+        }
+
+        cold_small_object_slab_lists_.resize(size_map.get_size_class_num());
+        cold_small_object_slab_lists_locks_ = new pthread_spinlock_t[size_map.get_size_class_num()];
+        for (int i = 0; i < size_map.get_size_class_num(); i++) {
+            pthread_spin_init(&cold_small_object_slab_lists_locks_[i], PTHREAD_PROCESS_PRIVATE);
         }
 
         // Initialize mid object slab lists
@@ -53,8 +60,10 @@ public:
     ~GlobalSlabCache() {
         for (int i = 0; i < size_map.get_size_class_num(); i++) {
             pthread_spin_destroy(&small_object_slab_locks_[i]);
+            pthread_spin_destroy(&cold_small_object_slab_lists_locks_[i]);
         }
         delete[] small_object_slab_locks_;
+        delete[] cold_small_object_slab_lists_locks_;
 
         for (int i = 0; i < mid_object_slabs_lists_num_; i++) {
             pthread_spin_destroy(&mid_object_slab_locks_[i]);
@@ -65,6 +74,45 @@ public:
         delete[] other_slabs_count_;
     }
     DISALLOW_COPY_AND_MOVE(GlobalSlabCache);
+
+    // Push back cold slab from cold slab list
+    void push_back_cold_small_object_slab(uint32_t size_class, Slab *slab) {
+        pthread_spin_lock(&cold_small_object_slab_lists_locks_[size_class]);
+        cold_small_object_slab_lists_[size_class].push_back(slab);
+        pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
+        update_statistics(slab, size_class, 1);
+    }
+
+    // Pop 1 front cold slab from cold slab list
+    Slab *pop_front_cold_small_object_slab(uint32_t size_class) {
+        pthread_spin_lock(&cold_small_object_slab_lists_locks_[size_class]);
+        if (cold_small_object_slab_lists_[size_class].empty()) {
+            pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
+            return nullptr;
+        }
+        auto slab = cold_small_object_slab_lists_[size_class].pop_front();
+        pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
+        update_statistics(slab, size_class, 0);
+        return slab;
+    }
+
+    // Remove n tail cold slabs from cold slab list
+    void remove_tail_cold_small_object_slab(uint32_t size_class, int n, Slab **batch, int *batch_num) {
+        *batch_num = 0;
+        pthread_spin_lock(&cold_small_object_slab_lists_locks_[size_class]);
+        for (int i = 0; i < n; i++) {
+            if (cold_small_object_slab_lists_[size_class].empty()) {
+                break;
+            }
+            auto s = cold_small_object_slab_lists_[size_class].pop_back();
+            batch[(*batch_num)] = s;
+            (*batch_num)++;
+        }
+        pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
+        for (int i = 0; i < (*batch_num); i++) {
+            update_statistics(batch[i], size_class, 0);
+        }
+    }
 
 
     // Push back slabs to the global slab cache from thread slab cache or remote slabs.
@@ -150,27 +198,6 @@ public:
         printf("\n");
     }
 
-    // Search a batch of cold slabs from the global slab list from head.
-    // If found, put slab list into Slab **batch.
-    // Else, return nullptr.
-    bool search_cold_small_object_slab_batch(uint32_t size_class, int max_batch_num, Slab **batch, int *batch_num, uint32_t timeout) {
-        pthread_spin_lock(&small_object_slab_locks_[size_class]);
-        auto start = std::chrono::high_resolution_clock::now();
-        // auto slab_listnode = small_object_slab_lists_[size_class].get_head();
-        // TODO: Implement search_cold_small_object_slab_batch
-        // while (slab_listnode != nullptr) {
-        //     if (slab->get_data()->get_stat() == SlabStatus::COLD) {
-        //         small_object_slab_lists_[size_class].remove(slab->get_data());
-        //         pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-        //         return slab->get_data();
-        //     }
-        //     slab = slab->get_next();
-        // }
-        pthread_spin_unlock(&small_object_slab_locks_[size_class]);
-        // return nullptr;
-        return false;
-    }
-
     void update_statistics(Slab *slab, uint32_t size_class, bool add) {
         if (add) {
             if (slab->get_stat() == SlabStatus::HOT) {
@@ -215,6 +242,9 @@ private:
     // Evicting will evict slabs from the head.
     std::vector<common::LinkedList<mm::Slab*>> small_object_slab_lists_;
     pthread_spinlock_t *small_object_slab_locks_;
+
+    std::vector<common::LinkedList<mm::Slab*>> cold_small_object_slab_lists_;
+    pthread_spinlock_t *cold_small_object_slab_lists_locks_;
 
     // Mid object slabs
     // Mid object slabs are divided into several lists according to the number of pages.

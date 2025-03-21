@@ -20,7 +20,7 @@ volatile int evicting_termination = 0;
 
 void Evicting::evicting_execute() {
     safe::safe_mutator_register();
-    int max_batch_num_ = 256;
+    int max_batch_num_ = 16;
     evicting_instance = new Evicting(max_batch_num_);
 
     while (!evicting_termination) {
@@ -43,10 +43,9 @@ void Evicting::evicting_one_size_class(int size_class) {
     // Find one cold slab from the global slab list
     while (!evicting_termination) {
         int batch_num = 0;
-        uint32_t cold_slab_search_timeout = 10; // 10 us TODO: test for a great parameter.
-        bool found = global_slab_cache.search_cold_small_object_slab_batch(size_class,
-             max_batch_num, cold_slabs_batch, &batch_num, cold_slab_search_timeout);
-        if (!found) {
+        global_slab_cache.remove_tail_cold_small_object_slab(size_class,
+             max_batch_num, cold_slabs_batch, &batch_num);
+        if (batch_num == 0) {
             return;
         }
 
@@ -156,6 +155,12 @@ void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_sl
         safe::remote_reverse_pointer_map[key] = rp;
         pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
 
+        // Set reverse_pointer_map
+        void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
+        pthread_spin_lock(&safe::reverse_pointer_map_lock);
+        safe::reverse_pointer_map.erase(obj_addr);
+        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+
         uint64_t r_pointer_content = 0;
         // Set the object slot to the slab id.
         r_pointer_content = safe::RemotablePointer::set_slab_id(r_pointer_content, remote_slab_id);
@@ -163,15 +168,20 @@ void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_sl
         r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, i);
         auto res = rp->cas_pointer(e_pointer_contents[i], r_pointer_content);
         if (!res) {
-            common::debug("Accessing during evicting");
+            // common::debug("Accessing during evicting");
+            remote_slab->clear_slot(i);
+            pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
+            safe::remote_reverse_pointer_map.erase(key);
+            pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+            // void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
+            // pthread_spin_lock(&safe::reverse_pointer_map_lock);
+            // auto it = safe::reverse_pointer_map.find(obj_addr);
+            // if (it != safe::reverse_pointer_map.end()) {
+            //     DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
+            // }
+            // pthread_spin_unlock(&safe::reverse_pointer_map_lock);
             continue;
         }
-
-        // Set reverse_pointer_map
-        pthread_spin_lock(&safe::reverse_pointer_map_lock);
-        void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
-        safe::reverse_pointer_map.erase(obj_addr);
-        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
     }
 
 }

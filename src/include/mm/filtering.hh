@@ -47,7 +47,7 @@ private:
     // 10ms interval
     uint32_t interval_us_;
 
-    void filtering_one_size_class(int size_class);
+    void filtering_one_size_class(int size_class, bool cold);
 };
 
 } // namespace mm

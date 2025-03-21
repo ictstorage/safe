@@ -21,12 +21,16 @@ thread_local Filtering *filtering_instance = nullptr;
 volatile int filtering_termination = 0;
 std::atomic<uint64_t> filtered_slab_count(0);
 
-void Filtering::filtering_one_size_class(int size_class) {
+void Filtering::filtering_one_size_class(int size_class, bool cold) {
     // TODO: If cold slab too less, we need an additional cold slab list
     uint64_t filtered_pages = 0;
-    uint64_t pages_num = global_slab_cache.hot_slabs_count_[size_class].load();
-    pages_num += global_slab_cache.cold_slabs_count_[size_class].load();
-    pages_num += global_slab_cache.other_slabs_count_[size_class].load();
+    uint64_t pages_num = 0;
+    if (cold) {
+        pages_num = global_slab_cache.cold_slabs_count_[size_class].load();
+    } else {
+        pages_num = global_slab_cache.hot_slabs_count_[size_class].load();
+        pages_num += global_slab_cache.other_slabs_count_[size_class].load();
+    }
     while (filtering_termination == 0) {
         uint32_t hotness_decrease = 255;
         auto filter_pages_threshold = pages_num; // Can be adjusted to a smaller value
@@ -34,7 +38,12 @@ void Filtering::filtering_one_size_class(int size_class) {
             return;
         }
         // Pop a slab from the global slab list tail
-        auto slab = global_slab_cache.pop_back_small_object_slab(size_class);
+        Slab *slab = nullptr;
+        if (cold) {
+            slab = global_slab_cache.pop_front_cold_small_object_slab(size_class);
+        } else {
+            slab = global_slab_cache.pop_back_small_object_slab(size_class);
+        }
         if (slab == nullptr) {
             return;
         }
@@ -55,6 +64,11 @@ void Filtering::filtering_one_size_class(int size_class) {
         //=========================================================================================================
         // SPECIAL CASE: slab with only one object
         if (size_map.get_object_num_per_slab(size_class) == 1) {
+            if (!slab->test_slot(0)) {
+                // Check if the object is free
+                mm::l_pageheap->release_slab(slab);
+                continue;
+            }
             void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()));
             pthread_spin_lock(&safe::reverse_pointer_map_lock);
             auto _it = safe::reverse_pointer_map.find(object_addr);
@@ -107,8 +121,11 @@ void Filtering::filtering_one_size_class(int size_class) {
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
             }
-
-            global_slab_cache.insert_head_small_object_slab(size_class, slab);
+            if (hotness) {
+                global_slab_cache.insert_head_small_object_slab(size_class, slab);
+            } else {
+                global_slab_cache.push_back_cold_small_object_slab(size_class, slab);
+            }
             filtered_slab_count.fetch_add(slab->get_num_pages());
             if (filtered_slab_count.load() % 50000 == 0) {
                 global_slab_cache.report_statistics();
@@ -196,7 +213,7 @@ void Filtering::filtering_one_size_class(int size_class) {
             } else {
                 if (cold_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
                     // Buffer is full, return slab to global slab list
-                    global_slab_cache.insert_head_small_object_slab(size_class, cold_buffer_[size_class]);
+                    global_slab_cache.push_back_cold_small_object_slab(size_class, cold_buffer_[size_class]);
                     cold_buffer_[size_class] = nullptr;
                     cold_buffer_next_pos_[size_class] = 0;
                 }
@@ -227,7 +244,7 @@ void Filtering::filtering_one_size_class(int size_class) {
             } else {
                 pthread_spin_lock(&safe::reverse_pointer_map_lock);
                 safe::reverse_pointer_map.erase(object_addr);
-                safe::reverse_pointer_map.insert(std::make_pair(reinterpret_cast<void*>(new_obj_addr), _rp));
+                safe::reverse_pointer_map[reinterpret_cast<void*>(new_obj_addr)] = _rp;
                 pthread_spin_unlock(&safe::reverse_pointer_map_lock);
             }
         }
@@ -248,7 +265,12 @@ void Filtering::filtering_execute(uint64_t interval_us) {
     while (!filtering_termination) {
         // Iterate all size classes from large to small
         for (int i = size_map.get_size_class_num() - 1; i >= 0; i--) {
-            filtering_instance->filtering_one_size_class(i);
+            // Filter hot and unfiltered slabs
+            filtering_instance->filtering_one_size_class(i, false);
+            if (filtering_termination) {return;}
+
+            // Filter cold slabs
+            filtering_instance->filtering_one_size_class(i, true);
             if (filtering_termination) {return;}
             // Double filtering: filter size class i twice to find cold objects
             // usleep(1000*200);

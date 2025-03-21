@@ -97,8 +97,6 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     auto aligned_num_pages = num_pages % least_mmap_pages_ == 0 ? num_pages : (num_pages / least_mmap_pages_+ 1) * least_mmap_pages_;
 
     if (mmapped_pages_ + aligned_num_pages > max_pages_usage_) {
-        common::info("System hugepages used up, mmapped_pages_: %d, num_pages: %d, max_pages_usage_: %d",
-                     mmapped_pages_, aligned_num_pages, max_pages_usage_);
         return nullptr;
     }
 
