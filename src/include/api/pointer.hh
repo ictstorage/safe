@@ -33,7 +33,7 @@ public:
         return pointer_.load();
     }
     inline uint64_t cas_pointer(uint64_t old_value, uint64_t new_value) {
-        return pointer_.compare_exchange_weak(old_value, new_value);
+        return pointer_.compare_exchange_strong(old_value, new_value);
     }
 
     // Local RemotablePointer format:

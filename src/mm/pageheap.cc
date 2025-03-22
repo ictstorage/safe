@@ -41,7 +41,7 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     if (node_id_ == -1) {
         slab->set_stat(SlabStatus::THREAD_LOCAL);
     } else {
-        slab->set_stat(SlabStatus::REMOTE);
+        slab->set_stat(SlabStatus::INVALID);
     }
     pthread_spin_unlock(&pageheap_lock);
     return slab;

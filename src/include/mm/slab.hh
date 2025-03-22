@@ -21,6 +21,7 @@ enum SlabStatus {
     COLD,
     REMOTE,
     TRANSFERRING,
+    INVALID,
 };
 
 // NOTE: slab id is a global unique id used outside of this class
@@ -33,7 +34,7 @@ public:
         stat = SlabStatus::FREE;
         bitmap = nullptr;
         pthread_spin_init(&bitmap_lock_, PTHREAD_PROCESS_PRIVATE);
-        remote_access_count.store(0);
+        remote_access_count.store(123);
     }
     ~Slab() {
         if (bitmap != nullptr) {
@@ -43,6 +44,7 @@ public:
     }
     DISALLOW_COPY_AND_MOVE(Slab);
 
+    // For Debugging
     std::atomic<int> remote_access_count;
 
     SlabStatus get_stat() const {
@@ -65,6 +67,9 @@ public:
     // and TRANSFERRING will be set when transferring slab
     void set_stat(SlabStatus s) {
         DEBUG_ASSERT(stat != s, "Slab status is already set");
+        if (s == SlabStatus::REMOTE) {
+            remote_access_count.store(0);
+        }
         stat = s;
         if (s == SlabStatus::FREE) {
             if (bitmap != nullptr) {
@@ -74,8 +79,8 @@ public:
             object_slot_num_per_slab_ = 0;
         }
 
-        if (s == SlabStatus::REMOTE) {
-            remote_access_count.store(0);
+        if (s == SlabStatus::TRANSFERRING) {
+            DEBUG_ASSERT(s != SlabStatus::INVALID, "Slab status should not be REMOTE");
         }
     }
 

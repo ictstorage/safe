@@ -64,6 +64,7 @@ void Evicting::evicting_one_size_class(int size_class) {
 
             // Evict cold slab to remote node
             evict_cold_slab(cold_slabs_batch[i], remote_slab, r_slab_id);
+            remote_slab->set_stat(SlabStatus::REMOTE);
             // Return the slab to pageheap
             l_pageheap->release_slab(cold_slabs_batch[i]);
             if (evicting_termination) {return;}
@@ -99,6 +100,11 @@ void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_sl
             auto pointer_content = rp->load_pointer();
             if (pointer_content & safe::RemotablePointer::evicting_mask || pointer_content & safe::RemotablePointer::moving_mask) {
                 DEBUG_PANIC("M/E bit should not be set");
+            }
+
+            // If A bit set
+            if(pointer_content & safe::RemotablePointer::access_mask) {
+                continue;
             }
 
             auto new_pointer_content = pointer_content | safe::RemotablePointer::evicting_mask;
@@ -183,7 +189,6 @@ void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_sl
             continue;
         }
     }
-
 }
 
 

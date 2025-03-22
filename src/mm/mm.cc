@@ -1,8 +1,10 @@
+#include "common/debug_assert.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
 #include "mm/sizemap.hh"
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <pthread.h>
 #include <sys/types.h>
 #include <vector>
@@ -28,23 +30,24 @@ std::atomic<uint64_t> remote_slab_id_counter;
 void add_slab_to_map(uint64_t slab_id, Slab *slab) {
     pthread_spin_lock(&slabid_to_slab_map_lock);
     slabid_to_slab_map[slab_id] = slab;
+    // printf("add_slab_to_map: slab_id: %lu, slab: %p\n", slab_id, slab);
     pthread_spin_unlock(&slabid_to_slab_map_lock);
 }
-// Remove slab from slabid_to_slab_map
-void remove_slab_from_map(uint64_t slab_id) {
-    pthread_spin_lock(&slabid_to_slab_map_lock);
-    slabid_to_slab_map.erase(slab_id);
-    pthread_spin_unlock(&slabid_to_slab_map_lock);
-}
+
 // Find slab by slab_id
-Slab *find_slab(uint64_t slab_id) {
+Slab *find_slab_and_remove(uint64_t slab_id) {
     pthread_spin_lock(&slabid_to_slab_map_lock);
     auto it = slabid_to_slab_map.find(slab_id);
-    pthread_spin_unlock(&slabid_to_slab_map_lock);
     if (it == slabid_to_slab_map.end()) {
+        // printf("find_slab_and_remove: slab_id: %lu, slab not found\n", slab_id);
+        pthread_spin_unlock(&slabid_to_slab_map_lock);
         return nullptr;
     }
-    return it->second;
+    auto slab = it->second;
+    slabid_to_slab_map.erase(it);
+    // printf("find_slab_and_remove: slab_id: %lu, slab: %p\n", slab_id, slab);
+    pthread_spin_unlock(&slabid_to_slab_map_lock);
+    return slab;
 }
 
 uint64_t get_new_remote_slab_id() {

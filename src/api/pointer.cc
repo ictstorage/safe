@@ -82,8 +82,10 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
                        std::chrono::high_resolution_clock::time_point start,
                        uint32_t remote_dereference_timeout) {
     // Get slab metadata from slabid_to_slab_map
-    auto slab_m = mm::find_slab(remote_slab_id);
+    auto slab_m = mm::find_slab_and_remove(remote_slab_id);
     if (slab_m == nullptr) {
+        // Used for debugging
+        // DEBUG_PANIC("Failed to find slab in slabid_to_slab_map");
         // If slab transfering or free, wait until P bit is set
         while (true) {
             auto _rp = pointer_.load();
@@ -91,6 +93,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
                 break;
             }
             if (check_timeout(start, remote_dereference_timeout)) {
+                common::info("Remote Dereference timeout, slab id: %lu", remote_slab_id);
                 DEBUG_PANIC("Remote Dereference timeout");
                 return;
             }
@@ -98,23 +101,32 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         return;
     }
 
+    // Wait slab status to be REMOTE
+    while (true) {
+        auto s = slab_m->get_stat();
+        if (s == mm::SlabStatus::REMOTE) {
+            break;
+        }
+        if (s == mm::SlabStatus::TRANSFERRING) {
+            // If slab is transferring, wait until P bit is set
+            DEBUG_PANIC("Should not be transferring");
+        }
+        if (check_timeout(start, remote_dereference_timeout)) {
+            common::info("Remote Dereference timeout, slab id: %lu", remote_slab_id);
+            DEBUG_PANIC("Remote Dereference timeout");
+            return;
+        }
+    }
+
     // If not, start transferring slab
     int expected = 0;
     auto cas_res = slab_m->remote_access_count.compare_exchange_strong(expected, 1);
     if (!cas_res) {
-        // If slab is transferring, wait until P bit is set
-        while (true) {
-            auto _rp = pointer_.load();
-            if (_rp & present_mask) {
-                break;
-            }
-            if (check_timeout(start, remote_dereference_timeout)) {
-                DEBUG_PANIC("Remote Dereference timeout");
-                return;
-            }
-        }
-        return;
+        common::error("Remote access count should be 0, remote access count: %d", slab_m->remote_access_count.load());
+        DEBUG_PANIC("Remote access count should be 0");
+        exit(1);
     }
+
     slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
     mm::Slab *new_slab;
@@ -171,6 +183,10 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     }
     net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
 
+
+    // TODO: Problem: slab_m may be hold by many threads
+    DEBUG_ASSERT(slab_m, "Slab is nullptr");
+    DEBUG_ASSERT((pointer_.load() & present_mask) == 0, "Pointer should not be present now");
     // Set all remotablepointer in the slab to local
     auto size_class = slab_m->get_size_class();
     for (int i = 0; i < mm::size_map.get_object_num_per_slab(size_class); i++) {
@@ -179,10 +195,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         pthread_spin_lock(&remote_reverse_pointer_map_lock);
         auto it = remote_reverse_pointer_map.find(key);
         if (it == remote_reverse_pointer_map.end()) {
-            if (granularity == slab_granularity) {
-                common::error("Failed to find RemotablePointer in remote_reverse_pointer_map, key %lu", key);
-                DEBUG_PANIC("Failed to find RemotablePointer in remote_reverse_pointer_map");
-            }
+            DEBUG_ASSERT(slab_m->test_slot(i) == 0, "Cannot find RemotablePointer in remote_reverse_pointer_map for a used slot");
             pthread_spin_unlock(&remote_reverse_pointer_map_lock);
             continue;
         }
@@ -191,10 +204,16 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         pthread_spin_unlock(&remote_reverse_pointer_map_lock);
         // Set new pointer
         auto obj_new_addr = reinterpret_cast<uint64_t>(new_slab_addr) + i * mm::size_map.class_to_size(size_class);
+        DEBUG_ASSERT(*(uint64_t *)obj_new_addr == (uint64_t)rp, "RemotablePointer address inconsistent after RDMA read");
         auto new_pointer_content = obj_new_addr & address_mask;
         new_pointer_content |= present_mask;
-        auto res = rp->cas_pointer(rp->load_pointer(), new_pointer_content);
+        auto cur = rp->pointer_.load();
+        if (cur & present_mask) {
+            DEBUG_PANIC("Pointer should not be present now");
+        }
+        auto res = rp->cas_pointer(cur, new_pointer_content);
         if (!res) {
+            common::error("Failed to set pointer content, cur: %lx, new: %lx", cur, new_pointer_content);
             DEBUG_PANIC("Failed to set pointer content");
         }
         // Use store instead of cas
@@ -209,14 +228,12 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 
     // Add slab back to global slab list
     mm::global_slab_cache.push_back_small_object_slab(slab_m->get_size_class(), new_slab);
-    // Remove slab from slabid_to_slab_map
-    mm::remove_slab_from_map(remote_slab_id);
     // release remote slab
     mm::r_pageheaps[remote_node_id]->release_slab(slab_m);
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
-    uint32_t local_dereference_timeout = 500; // 500 us
+    uint32_t local_dereference_timeout = 3000; // 500 us
     // TODO: Why remote dereference time is so long?
     // Track all dereference time more than 5s, and find the root cause
     uint32_t remote_dereference_timeout = 10000000; // 2000 us
