@@ -219,6 +219,19 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                 }
 
                 if (cold_buffer_[size_class] == nullptr) {
+                    auto start = std::chrono::system_clock::now();
+                    int try_count = 0;
+                    while (cold_buffer_[size_class] == nullptr) {
+                        try_count++;
+                        if (try_count % 100 == 0) {
+                            auto cur = std::chrono::system_clock::now();
+                            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
+                            if (duration.count() > filtering_instance->buffer_allocation_timeout) {
+                                common::error("Failed to allocate cold buffer");
+                                DEBUG_PANIC("Failed to allocate cold buffer");
+                                exit(1);
+                            }
+                        }
                     cold_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
                     DEBUG_ASSERT(cold_buffer_[size_class], "Failed to allocate cold buffer");
                     cold_buffer_[size_class]->set_stat(SlabStatus::COLD);
@@ -270,8 +283,8 @@ void Filtering::filtering_execute(uint64_t interval_us) {
             if (filtering_termination) {return;}
 
             // Filter cold slabs
-            filtering_instance->filtering_one_size_class(i, true);
-            if (filtering_termination) {return;}
+            // filtering_instance->filtering_one_size_class(i, true);
+            // if (filtering_termination) {return;}
             // Double filtering: filter size class i twice to find cold objects
             // usleep(1000*200);
             // filtering_instance->filtering_one_size_class(i);

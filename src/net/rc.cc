@@ -49,6 +49,7 @@ static void recv_all(int sockfd, void* buffer, size_t length) {
 
 // request memory from remote node
 RemoteSlabInfo ReliableConnection::req_mem(size_t len) {
+    std::lock_guard<std::mutex> lock(rc_connect_mutex);
     // Add a recv request
     ibv_sge recv_sge;
     ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
@@ -108,7 +109,7 @@ RemoteSlabInfo ReliableConnection::req_mem(size_t len) {
 
     if (wc.opcode != IBV_WC_SEND) {
         common::error("Unexpected opcode %d", wc.opcode);
-        exit(1);
+        DEBUG_PANIC("Unexpected opcode");
     }
 
     // Poll recv_cq for completion
@@ -120,8 +121,8 @@ RemoteSlabInfo ReliableConnection::req_mem(size_t len) {
     }
 
     if (wc.opcode != IBV_WC_RECV) {
-        common::error("Unexpected opcode %d", wc.opcode);
-        exit(1);
+        common::error("Unexpected wc opcode %d", wc.opcode);
+        DEBUG_PANIC("Unexpected wc opcode");
     }
 
     // Get remote memory address
@@ -451,7 +452,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
 
     if (wc.opcode != IBV_WC_SEND) {
         common::error("Unexpected opcode %d", wc.opcode);
-        exit(1);
+        DEBUG_PANIC("Unexpected opcode");
     }
 
     // Poll recv_cq for completion
@@ -470,13 +471,13 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
 
     if (wc.opcode != IBV_WC_RECV) {
         common::error("Unexpected opcode %d", wc.opcode);
-        exit(1);
+        DEBUG_PANIC("Unexpected opcode");
     }
 
     memcpy(&reply, recv_buf, sizeof(reply));
     if (reply.task_type != MNTaskType::QPConnect) {
         common::error("Unexpected task type %d", reply.task_type);
-        exit(1);
+        DEBUG_PANIC("Unexpected task type");
     }
     auto remote_qp_info = reply.info;
     common::info("Remote QP information received, QP num: %u, LID: %u", remote_qp_info.qp_num, remote_qp_info.lid);
