@@ -30,7 +30,7 @@ void Evicting::evicting_execute() {
             if (evicting_termination) {return;}
         }
     }
-    safe::safe_mutator_register();
+    safe::safe_mutator_unregister();
 }
 
 /*
@@ -87,6 +87,8 @@ void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_sl
         void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
         auto it = safe::reverse_pointer_map.find(obj_addr);
         if (it == safe::reverse_pointer_map.end()) {
+            common::debug("Object num per slab: %d", object_num);
+            common::debug("Slot : %d", slab->test_slot(i));
             DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
             pthread_spin_unlock(&safe::reverse_pointer_map_lock);
             continue;

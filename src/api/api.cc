@@ -13,6 +13,7 @@
 #include <mutex>
 #include <pthread.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace safe {
@@ -62,6 +63,10 @@ void safe_init(int argc, char **argv) {
     // Start filtering threads
     for (int i = 0; i < config->filtering_threads_num; i++) {
         filtering_threads.push_back(std::thread(mm::Filtering::filtering_execute, config->interval_us));
+        if (i == 0) {
+            // Wait for fisrt RC to be initialized
+            usleep(500000);
+        }
     }
 
     // Start evicting thread
@@ -112,15 +117,21 @@ RemotablePointer *salloc(size_t size) {
     uint32_t size_class = mm::size_map.get_size_class(size);
     DEBUG_ASSERT(size_class < mm::size_map.get_size_class_num(), "Size class out of range");
     auto start= std::chrono::system_clock::now();
+    int try_count = 0;
     while(true){
+        try_count++;
+        if (try_count % 100 == 0) {
+            auto cur = std::chrono::system_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
+            if (duration.count() > object_allocation_timeout) {
+                common::error("Failed to allocate object, duration: %ld, size: %ld", duration.count(), size);
+                DEBUG_PANIC("Failed to allocate object");
+            }
+        }
+
         void *obj = mm::l_thread_slab_cache->allocate_object(size_class);
         if (obj == nullptr) {
-            auto end = std::chrono::system_clock::now();
-            auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
-            if (duration.count() > object_allocation_timeout) {
-                DEBUG_PANIC("Object allocation timeout");
-                common::error("Object allocation timeout");
-            }
+            continue;
         } else {
             return new RemotablePointer(obj, size_class);
         }

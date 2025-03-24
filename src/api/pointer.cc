@@ -136,7 +136,9 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             break;
         }
         if (check_timeout(start, remote_dereference_timeout)) {
+            common::error("Allocate slab too long in remote dereference, page num: %d", slab_m->get_num_pages());
             DEBUG_PANIC("Allocate slab too long in remote dereference");
+            exit(1);
         }
     }
     new_slab->set_size_class(slab_m->get_size_class());
@@ -197,6 +199,9 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         if (it == remote_reverse_pointer_map.end()) {
             DEBUG_ASSERT(slab_m->test_slot(i) == 0, "Cannot find RemotablePointer in remote_reverse_pointer_map for a used slot");
             pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+            // Set bitmap in slab metadata
+            DEBUG_ASSERT(!new_slab->test_slot(i), "Slot should not be marked");
+            new_slab->clear_slot(i);
             continue;
         }
         auto rp = it->second;
@@ -233,13 +238,15 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
-    uint32_t local_dereference_timeout = 3000; // 500 us
+    uint32_t local_dereference_timeout = 100000; // 500 us
     // TODO: Why remote dereference time is so long?
     // Track all dereference time more than 5s, and find the root cause
     uint32_t remote_dereference_timeout = 10000000; // 2000 us
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
+    int try_count = 0;
     while (true) {
+        try_count++;
         // Load Pointer
         uint64_t _rp = pointer_.load();
 
@@ -256,7 +263,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
         if (_rp & moving_mask || _rp & evicting_mask) {
             // If not small object, wait the object to be moved
             if (size_class_ >= mm::size_map.get_size_class_num()) {
-                if (check_timeout(start, local_dereference_timeout)) {
+                if (try_count % 100 == 0 && check_timeout(start, local_dereference_timeout)) {
                     DEBUG_PANIC("Dereference timeout");
                     return nullptr;
                 }
@@ -266,7 +273,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
             auto new_obj = mm::l_thread_slab_cache->allocate_object_from_local(size_class_);
             if (new_obj == nullptr) {
                 // If no avaliable space in threadlocal cache, wait the object to be moved
-                if (check_timeout(start, local_dereference_timeout)) {
+                if (try_count % 100 == 0 && check_timeout(start, local_dereference_timeout)) {
                     DEBUG_PANIC("Dereference timeout");
                     return nullptr;
                 }
@@ -291,7 +298,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 if (!res) {
                     // If failed, continue and try again
                     mm::l_thread_slab_cache->deallocate_object(size_class_, new_obj);
-                    common::info("snapshot failed");
+                    // common::info("snapshot failed");
                     if (check_timeout(start, local_dereference_timeout)) {
                         DEBUG_PANIC("Dereference timeout");
                         return nullptr;
