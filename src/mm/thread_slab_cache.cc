@@ -57,27 +57,33 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
         DEBUG_ASSERT(ordered_slab_lists_[size_class].empty(), "ordered_slab_lists_ is not empty");
 
         // Update batch_size_ with slow_start
-        batch_end_time_[size_class] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        if (slab_nums_[size_class] != 0) {
-            auto slab_used_up_time = (batch_end_time_[size_class] - batch_start_time_[size_class]) / slab_nums_[size_class];
-            if (prev_slab_used_up_time_[size_class] != 0) {
-                if (slab_used_up_time > prev_slab_used_up_time_[size_class] * 2) {
-                    if (batch_size_[size_class] > 1) {
-                        batch_size_[size_class] --;
-                    }
-                } else {
-                    if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
-                        batch_size_[size_class] ++;
-                        common::info("Batch size increase to %d", batch_size_[size_class]);
-                    }
-                }
-            }
-            if (slab_used_up_time > 0) {
-                prev_slab_used_up_time_[size_class] = slab_used_up_time;
-            } else {
-                DEBUG_PANIC("slab_used_up_time is 0");
-            }
+        if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
+            batch_size_[size_class] ++;
         }
+        // batch_end_time_[size_class] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        // if (slab_nums_[size_class] != 0) {
+        //     auto slab_used_up_time = (batch_end_time_[size_class] - batch_start_time_[size_class]) / slab_nums_[size_class];
+        //     if (prev_slab_used_up_time_[size_class] != 0) {
+        //         if (slab_used_up_time > prev_slab_used_up_time_[size_class] * 100) {
+        //             if (batch_size_[size_class] > 1) {
+        //                 batch_size_[size_class] /= 2;
+        //             }
+        //         } else {
+        //             if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
+        //                 batch_size_[size_class] ++;
+        //                 common::info("Batch size increase to %d", batch_size_[size_class]);
+        //             }
+        //         }
+        //     }
+        //     if (slab_used_up_time > 0) {
+        //         prev_slab_used_up_time_[size_class] = slab_used_up_time;
+        //     } else {
+        //         DEBUG_PANIC("slab_used_up_time is 0");
+        //     }
+        // }
+
+        slab_nums_[size_class] = 0;
+        last_positions_[size_class] = {nullptr, 0xFFFFFFFFULL};
 
         // 2. Batch allocate new slabs from pageheap
         uint32_t got = 0;

@@ -8,7 +8,9 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <pthread.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -120,6 +122,9 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
+                // Release this slab
+                mm::l_pageheap->release_slab(slab);
+                continue;
             }
             if (hotness) {
                 global_slab_cache.insert_head_small_object_slab(size_class, slab);
@@ -148,12 +153,13 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             // Get RemotablePointer pointer from reverse_pointer_map.
             pthread_spin_lock(&safe::reverse_pointer_map_lock);
             auto _it = safe::reverse_pointer_map.find(object_addr);
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
 
             if (_it == safe::reverse_pointer_map.end()) {
                 // Object is free
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
                 continue;
             }
+            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
 
             uint32_t hotness = 0;
             uint64_t _rp_m = 0;
@@ -197,7 +203,23 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                 }
 
                 if (hot_buffer_[size_class] == nullptr) {
-                    hot_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                    // clock get time
+                    auto start = std::chrono::system_clock::now();
+                    int try_count = 0;
+                    while (hot_buffer_[size_class] == nullptr) {
+                        try_count++;
+                        if (try_count % 100 == 0) {
+                            auto cur = std::chrono::system_clock::now();
+                            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
+                            if (duration.count() > filtering_instance->buffer_allocation_timeout) {
+                                common::error("Failed to allocate hot buffer");
+                                DEBUG_PANIC("Failed to allocate hot buffer");
+                                exit(1);
+                            }
+
+                        }
+                        hot_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                    }
                     DEBUG_ASSERT(hot_buffer_[size_class], "Failed to allocate hot buffer");
                     hot_buffer_[size_class]->set_stat(SlabStatus::HOT);
                     hot_buffer_[size_class]->set_size_class(size_class);
@@ -232,7 +254,8 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                                 exit(1);
                             }
                         }
-                    cold_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                        cold_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                    }
                     DEBUG_ASSERT(cold_buffer_[size_class], "Failed to allocate cold buffer");
                     cold_buffer_[size_class]->set_stat(SlabStatus::COLD);
                     cold_buffer_[size_class]->set_size_class(size_class);
@@ -254,6 +277,14 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 common::info("Accessing during moving");
+                // If failed, return the object to slab
+                if (hotness) {
+                    hot_buffer_next_pos_[size_class]--;
+                    hot_buffer_[size_class]->clear_slot(hot_buffer_next_pos_[size_class]);
+                } else {
+                    cold_buffer_next_pos_[size_class]--;
+                    cold_buffer_[size_class]->clear_slot(cold_buffer_next_pos_[size_class]);
+                }
             } else {
                 pthread_spin_lock(&safe::reverse_pointer_map_lock);
                 safe::reverse_pointer_map.erase(object_addr);
