@@ -4,6 +4,7 @@
 #include "common/macros.hh"
 #include <cstdint>
 #include <cstring>
+#include <string>
 namespace common {
 
 class BitMap {
@@ -19,17 +20,29 @@ public:
     DISALLOW_COPY_AND_MOVE(BitMap);
 
     void set(uint32_t index) {
-        bitmap_[index / 64] |= (1 << (index % 64));
+        bitmap_[index / 64] |= (1ULL << (index % 64));
     }
 
     void clear(uint32_t index) {
-        bitmap_[index / 64] &= ~(1 << (index % 64));
+        bitmap_[index / 64] &= ~(1ULL << (index % 64));
     }
 
     bool test(uint32_t index) {
-        return bitmap_[index / 64] & (1 << (index % 64));
+        return bitmap_[index / 64] & (1ULL << (index % 64));
     }
 
+    std::string to_string() {
+        std::string res;
+        for (int i = 0; i < size_ / 64 + 1; i++) {
+            // Use hex to represent 64 bits
+            char buffer[17]; // 16位十六进制数字 + 1位结束符
+            snprintf(buffer, sizeof(buffer), "%016llX", (unsigned long long)bitmap_[i]);
+            res += std::string(buffer);
+
+            res += " ";
+        }
+        return res;
+    }
 private:
     uint32_t size_;
     uint64_t *bitmap_;
