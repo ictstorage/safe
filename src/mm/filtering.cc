@@ -34,7 +34,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
         pages_num += global_slab_cache.other_slabs_count_[size_class].load();
     }
     while (filtering_termination == 0) {
-        uint32_t hotness_decrease = 255;
+        uint32_t hotness_decrease = 16;
         auto filter_pages_threshold = pages_num; // Can be adjusted to a smaller value
         if (filtered_pages > filter_pages_threshold) {
             return;
@@ -118,10 +118,16 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             // Set hotness byte
             auto _rp_new_addr = _rp_m;
             _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
-            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / hotness_decrease);
+            uint32_t new_hotness;
+            if (hotness < hotness_decrease) {
+                new_hotness = 0;
+            } else {
+                new_hotness -= hotness_decrease;
+            }
+            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, new_hotness);
             DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
-                common::info("Accessing during moving");
+                // common::info("Accessing during moving");
                 // Release this slab
                 mm::l_pageheap->release_slab(slab);
                 continue;
@@ -132,9 +138,6 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                 global_slab_cache.push_back_cold_small_object_slab(size_class, slab);
             }
             filtered_slab_count.fetch_add(slab->get_num_pages());
-            if (filtered_slab_count.load() % 50000 == 0) {
-                global_slab_cache.report_statistics();
-            }
             continue;
         }
         // END SPECIAL CASE
@@ -273,10 +276,16 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             // Interact with object pointer
             auto _rp_new_addr = new_obj_addr | (_rp_m & ~safe::RemotablePointer::address_mask);
             _rp_new_addr &= ~safe::RemotablePointer::moving_mask;
-            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, hotness / hotness_decrease);
+            uint32_t new_hotness;
+            if (hotness < hotness_decrease) {
+                new_hotness = 0;
+            } else {
+                new_hotness = hotness - hotness_decrease;
+            }
+            _rp_new_addr = safe::RemotablePointer::set_hotness_byte(_rp_new_addr, new_hotness);
             DEBUG_ASSERT(safe::RemotablePointer::check_pointer_integrity(_rp_new_addr), "Pointer not integrity");
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
-                common::info("Accessing during moving");
+                // common::info("Accessing during moving");
                 // If failed, return the object to slab
                 if (hotness) {
                     hot_buffer_next_pos_[size_class]--;
@@ -297,9 +306,6 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
         filtered_slab_count.fetch_add(slab->get_num_pages());
         // Return slab to pageheap
         l_pageheap->release_slab(slab);
-        if (filtered_slab_count.load() % 50000 == 0) {
-            global_slab_cache.report_statistics();
-        }
     }
 }
 
@@ -314,15 +320,15 @@ void Filtering::filtering_execute(uint64_t interval_us) {
             if (filtering_termination) {return;}
 
             // Filter cold slabs
-            // filtering_instance->filtering_one_size_class(i, true);
-            // if (filtering_termination) {return;}
+            filtering_instance->filtering_one_size_class(i, true);
+            if (filtering_termination) {return;}
             // Double filtering: filter size class i twice to find cold objects
             // usleep(1000*200);
             // filtering_instance->filtering_one_size_class(i);
             // if (filtering_termination) {return;}
         }
         // Sleep for interval_us
-        // usleep(interval_us);
+        usleep(interval_us);
     }
 }
 

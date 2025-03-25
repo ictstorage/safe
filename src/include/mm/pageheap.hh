@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <sys/types.h>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include "common/normal_list.hh"
 #include "mm/page.hh"
@@ -24,6 +25,7 @@ public:
         free_pages_(0), pagemap(first_level_bit, second_level_bit, search_mem_limit_for_merge / mm::page_size_), free_small_slab_lists(max_small_slab_pages_),
         local_only(local_only), node_id_(node_id)
         {
+            used_pages_ = 0;
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
             mmapped_area_ = new std::unordered_map<uint64_t, uint64_t>();
             mrs.clear();
@@ -56,6 +58,13 @@ public:
         return max_pages_usage_ * mm::page_size_;
     }
 
+    std::pair<uint64_t, uint64_t> get_mmaped_and_free_page_num() {
+        pthread_spin_lock(&pageheap_lock);
+        auto r = std::make_pair(mmapped_pages_, free_pages_);
+        pthread_spin_unlock(&pageheap_lock);
+        return r;
+    }
+
 private:
     // Page size is defined by SAFE, not by system-defined 4KB page
     const uint32_t max_small_slab_pages_; // 128 default
@@ -67,6 +76,7 @@ private:
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;
     uint64_t free_pages_; // pages available for slab allocation
+    uint64_t used_pages_;
     uint64_t mmapped_pages_; // pages mmapped from system
     std::set<Slab *, SlabComparatorWithSize> free_large_slab_set;
 
@@ -76,7 +86,7 @@ private:
     // Defined in Carbink Paper.
     const uint32_t first_level_bit = 20;
     const uint32_t second_level_bit = 15;
-    const uint32_t search_mem_limit_for_merge = 2 * 1024 * 1024; // 2MB
+    const uint32_t search_mem_limit_for_merge = 16 * 1024 * 1024; // 2MB
     PageMap pagemap; // read without lock, write requires lock
 
     // Record the mmaped area.

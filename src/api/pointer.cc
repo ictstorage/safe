@@ -288,6 +288,8 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 uint64_t h_byte = 0;
                 if (cur_hot_byte < 0xFF) {
                     h_byte = (cur_hot_byte + 1) & 0xFFULL;
+                } else {
+                    h_byte = 0xFF;
                 }
                 // Set A and P bit, H byte
                 auto new_pointer = new_addr | access_mask | present_mask;

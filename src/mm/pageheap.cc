@@ -38,6 +38,7 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     }
 
     free_pages_ -= num_pages;
+    used_pages_ += num_pages;
     if (node_id_ == -1) {
         slab->set_stat(SlabStatus::THREAD_LOCAL);
     } else {
@@ -69,7 +70,8 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
                 num_can_split = slab_nums - slab_got;
             }
             split_slab(&slab, num_pages, &slabs[slab_got], num_can_split);
-            free_pages_ -= num_pages;
+            free_pages_ -= num_pages * num_can_split;
+            used_pages_ += num_pages * num_can_split;
             slab_got += num_can_split;
             *got = slab_got;
             for (uint32_t i = 0; i < num_can_split; i++) {
@@ -142,6 +144,7 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     auto new_slab = new Slab(hugepage_addr, aligned_num_pages, l_key, r_key, node_id_);
     // Update used_pages_.
     mmapped_pages_ += aligned_num_pages;
+    free_pages_ += aligned_num_pages;
     // Update pagemap.
     pagemap.insert(reinterpret_cast<uint64_t>(hugepage_addr), reinterpret_cast<uint64_t>(new_slab));
 

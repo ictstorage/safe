@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <pthread.h>
+#include <sys/types.h>
 #include <vector>
 
 namespace mm {
@@ -218,7 +219,13 @@ public:
         }
     }
 
-    void report_statistics() {
+    struct GlobalSlabCacheStatus {
+        uint64_t hot_slabs_count;
+        uint64_t cold_slabs_count;
+        uint64_t other_slabs_count;
+    };
+
+    GlobalSlabCacheStatus report_statistics() {
         uint64_t hot_all = 0, cold_all = 0, other_all = 0;
         for (size_t i = 0; i < size_map.get_size_class_num(); ++i) {
             uint64_t hot = hot_slabs_count_[i].load();
@@ -227,10 +234,9 @@ public:
             hot_all += hot;
             cold_all += cold;
             other_all += other;
-            // common::info("Size class %zu: hot: %lu, cold: %lu, other: %lu", i, hot, cold, other);
         }
 
-        common::info("Amount: hot: %lu, cold: %lu, other: %lu", hot_all, cold_all, other_all);
+        return {hot_all, cold_all, other_all};
     }
 
 

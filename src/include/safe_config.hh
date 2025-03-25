@@ -40,7 +40,7 @@ public:
     uint32_t max_small_slab_pages = 128;
 
     // Least pages mmapped one time.
-    uint32_t least_mmap_pages = 2 * MiB / mm::page_size_;
+    uint32_t least_mmap_pages = 16 * MiB / mm::page_size_;
     //===================================================================
 
     // Filtering
@@ -48,12 +48,12 @@ public:
     // Least interval between two filtering operations on the same slab.
     // 10ms default.
     uint64_t interval_us = 10 * 1000;
-    int filtering_threads_num = 4;
+    int filtering_threads_num = 1;
     //===================================================================
 
     // Evicting
     //===================================================================
-    int evict_threads_num = 2;
+    int evict_threads_num = 8;
     //===================================================================
 
     // API
