@@ -35,6 +35,8 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
     }
     while (filtering_termination == 0) {
         uint32_t hotness_decrease = 16;
+        uint32_t hotness_threshold_low = 8;
+
         auto filter_pages_threshold = pages_num; // Can be adjusted to a smaller value
         if (filtered_pages > filter_pages_threshold) {
             return;
@@ -106,7 +108,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                 DEBUG_ASSERT(obj_addr == object_addr, "Object address inconsistent");
                 break;
             }
-            if (hotness) {
+            if (hotness > hotness_threshold_low) {
                 if (slab->get_stat() != SlabStatus::HOT) {
                     slab->set_stat(SlabStatus::HOT);
                 }
@@ -132,7 +134,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                 mm::l_pageheap->release_slab(slab);
                 continue;
             }
-            if (hotness) {
+            if (hotness > hotness_threshold_low) {
                 global_slab_cache.insert_head_small_object_slab(size_class, slab);
             } else {
                 global_slab_cache.push_back_cold_small_object_slab(size_class, slab);
@@ -197,7 +199,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
 
             // Moving object to buffer
             uint64_t new_obj_addr = 0;
-            if (hotness) {
+            if (hotness > hotness_threshold_low) {
                 if (hot_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
                     // Buffer is full, return slab to global slab list
                     global_slab_cache.insert_head_small_object_slab(size_class, hot_buffer_[size_class]);
@@ -287,7 +289,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             if (!_rp->cas_pointer(_rp_m, _rp_new_addr)) {
                 // common::info("Accessing during moving");
                 // If failed, return the object to slab
-                if (hotness) {
+                if (hotness > hotness_threshold_low) {
                     hot_buffer_next_pos_[size_class]--;
                     hot_buffer_[size_class]->clear_slot(hot_buffer_next_pos_[size_class]);
                 } else {
@@ -328,7 +330,7 @@ void Filtering::filtering_execute(uint64_t interval_us) {
             // if (filtering_termination) {return;}
         }
         // Sleep for interval_us
-        usleep(interval_us);
+        // usleep(interval_us);
     }
 }
 
