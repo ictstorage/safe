@@ -2,6 +2,7 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
+#include "mm/page.hh"
 #include "mm/sizemap.hh"
 #include <chrono>
 #include <cstdint>
@@ -242,6 +243,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     // TODO: Why remote dereference time is so long?
     // Track all dereference time more than 5s, and find the root cause
     uint32_t remote_dereference_timeout = 10000000; // 2000 us
+    uint32_t max_snapshot_size_class = mm::size_map.get_size_class(4 * KiB) - 1;
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     int try_count = 0;
@@ -262,7 +264,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
         // Check if M or E bit is set
         if (_rp & moving_mask || _rp & evicting_mask) {
             // If not small object, wait the object to be moved
-            if (size_class_ >= mm::size_map.get_size_class_num()) {
+            if (size_class_ > max_snapshot_size_class) {
                 if (try_count % 100 == 0 && check_timeout(start, local_dereference_timeout)) {
                     DEBUG_PANIC("Dereference timeout");
                     return nullptr;

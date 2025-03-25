@@ -20,7 +20,7 @@ volatile int evicting_termination = 0;
 
 void Evicting::evicting_execute() {
     safe::safe_mutator_register();
-    int max_batch_num_ = 16;
+    int max_batch_num_ = 256;
     evicting_instance = new Evicting(max_batch_num_);
 
     while (!evicting_termination) {
@@ -176,7 +176,7 @@ void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_sl
         r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, i);
         auto res = rp->cas_pointer(e_pointer_contents[i], r_pointer_content);
         if (!res) {
-            // common::debug("Accessing during evicting");
+            common::debug("Accessing during evicting");
             remote_slab->clear_slot(i);
             pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
             safe::remote_reverse_pointer_map.erase(key);
