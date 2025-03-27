@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "common/debug_info.hh"
 #include "common/normal_list.hh"
 #include "mm/page.hh"
 #include "mm/pagemap.hh"
@@ -29,6 +30,11 @@ public:
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
             mmapped_area_ = new std::unordered_map<uint64_t, uint64_t>();
             mrs.clear();
+            free_large_slab_num = 0;
+            for (int i = 0; i < max_small_slab_pages_; i++) {
+                free_small_slab_nums.push_back(0);
+            }
+            free_large_slab_set.clear();
         }
     ~PageHeap() {
         pthread_spin_destroy(&pageheap_lock);
@@ -38,6 +44,21 @@ public:
         }
     }
     DISALLOW_COPY_AND_MOVE(PageHeap);
+
+    void print_pageheap_slab_num() {
+        pthread_spin_lock(&pageheap_lock);
+        static int print_count = 0;
+        if (print_count++ % 100 != 0) {
+            pthread_spin_unlock(&pageheap_lock);
+            return;
+        }
+        for (int i = 0; i < max_small_slab_pages_; i++) {
+            common::info("Free small slab num %d: %d", i, free_small_slab_nums[i]);
+        }
+        common::info("Free large slab num: %d", free_large_slab_num);
+        common::info("Free pages: %ld, Used pages: %ld", free_pages_, used_pages_);
+        pthread_spin_unlock(&pageheap_lock);
+    }
 
     // Allocate a slab with num_pages pages.
     // If num_pages > max_small_slab_pages_, then allocate a large slab.
@@ -75,10 +96,12 @@ private:
     std::vector<ibv_mr *> mrs; // Empty for remote node, mrs is stored in remote runtime
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;
+    std::vector<int> free_small_slab_nums;
     uint64_t free_pages_; // pages available for slab allocation
     uint64_t used_pages_;
     uint64_t mmapped_pages_; // pages mmapped from system
     std::set<Slab *, SlabComparatorWithSize> free_large_slab_set;
+    int free_large_slab_num;
 
     // Same as TCMalloc, PageHeap uses a global spinlock to protect the data structures
     pthread_spinlock_t pageheap_lock;
@@ -111,6 +134,8 @@ private:
     // Return the slab array of the splits.
     // slab will be deleted, and set to nullptr.
     void split_slab(Slab **slab, uint32_t num_pages, Slab **splits, uint32_t splits_num);
+
+    void stat_check(); // for debug
 };
 
 } // namespace mm

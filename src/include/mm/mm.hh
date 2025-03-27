@@ -45,8 +45,8 @@ inline void report_memory_statistics() {
     common::info("Local mmaped pages: %ld, free pages: %ld", l_mmaped, l_free);
     common::info("Remote mmaped pages: %ld, free pages: %ld", r_mmaped, r_free);
     common::info("L/R: %f", (double)l_mmaped / r_mmaped);
-    common::info("Hot slabs: %ld, Cold slabs: %ld, Other slabs: %ld", hot, cold, other);
-    common::info("Hot/Cold: %f", (double)(hot + other) / cold);
+    common::info("Hot slabs: %ld, Local Cold slabs: %ld, Other slabs: %ld", hot, cold, other);
+    common::info("Hot/Cold: %f", (double)(hot + other) / (cold + r_mmaped - r_free));
     common::info("==============================================");
 }
 

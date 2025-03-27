@@ -480,7 +480,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         DEBUG_PANIC("Unexpected task type");
     }
     auto remote_qp_info = reply.info;
-    common::info("Remote QP information received, QP num: %u, LID: %u", remote_qp_info.qp_num, remote_qp_info.lid);
+    // common::info("Remote QP information received, QP num: %u, LID: %u", remote_qp_info.qp_num, remote_qp_info.lid);
     // End: Exchange QP information with remote node
     //==========================================================================
 
