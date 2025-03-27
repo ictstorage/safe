@@ -184,4 +184,8 @@ void safe_mutator_unregister() {
     }
 }
 
+void report_memory_statistics() {
+    mm::report_memory_statistics();
+}
+
 } // namespace safe

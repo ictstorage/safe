@@ -48,12 +48,12 @@ public:
     // Least interval between two filtering operations on the same slab.
     // 10ms default.
     uint64_t interval_us = 10 * 1000;
-    int filtering_threads_num = 1;
+    int filtering_threads_num = 2;
     //===================================================================
 
     // Evicting
     //===================================================================
-    int evict_threads_num = 8;
+    int evict_threads_num = 2;
     //===================================================================
 
     // API

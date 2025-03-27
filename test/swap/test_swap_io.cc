@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
     std::thread reporter([]() {
         while (true) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
-            mm::report_memory_statistics();
+            safe::report_memory_statistics();
             if (dereference_count.load() == 0) {
                 continue;
             }

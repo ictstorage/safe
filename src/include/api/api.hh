@@ -2,6 +2,7 @@
 #define SAFE_ALLOC_HH
 
 #include "api/pointer.hh"
+#include "mm/mm.hh"
 
 namespace safe {
 
@@ -34,6 +35,8 @@ void safe_mutator_register();
 
 // Call this function to unregister current thread as a mutator.
 void safe_mutator_unregister();
+
+void report_memory_statistics();
 
 } // namespace safe
 
