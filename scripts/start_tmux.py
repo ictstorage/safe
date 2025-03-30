@@ -1,5 +1,6 @@
 import os
 import subprocess
+from remote.remote_prerequisites import check_remote_prerequisites
 
 session_name = "safe"
 def start_tmux_layout():
@@ -76,15 +77,15 @@ def start_safe_mn_runtime():
             if (i != 0):
                 # Create a new pane in the MN window
                 subprocess.run(["tmux", "split-window", "-t", f"{session_name}:2"])
+                subprocess.run(["tmux", "select-layout", "-t", f"{session_name}:2", "tiled"])
             subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", f"ssh {ip}", "C-m"])
             subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", "cd ~/safe", "C-m"])
             subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", "numactl " + cpu_param_list[i] + " " + mem_param_list[i] + " ./build/mn/safe_mn_runtime", "C-m"])
         except Exception as e:
             print(f"Error starting MN runtime on {ip}: {e}")
     
-    # ip_list not len = 1, select layout tiled
-    if len(ip_list) != 1:
-        subprocess.run(["tmux", "select-layout", "-t", f"{session_name}:2", "tiled"])
+    # Bind key tmux bind s setw synchronize-panes
+    subprocess.run(["tmux", "bind", "s", "setw", "synchronize-panes"])
 
 if __name__ == "__main__":
     start_tmux_layout()

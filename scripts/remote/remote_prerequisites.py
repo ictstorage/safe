@@ -5,7 +5,7 @@ import os
 import re
 import sys
 from typing import Tuple, Optional, List
-from remote_cmd_exe import RemoteCommandExecutor
+from remote.remote_cmd_exe import RemoteCommandExecutor
 
 def check_remote_prerequisites(server_ip: str, required_memory_mb: int) -> Tuple[int, str, str]:
     """

@@ -2,7 +2,7 @@
 # filepath: /home/hongkang/sync_code.sh
 
 # 节点列表
-NODES=("hongkang@10.118.0.42")
+NODES=("hongkang@10.118.0.42" "hongkang@10.118.0.35" "hongkang@10.118.0.36" "hongkang@10.118.0.40" "hongkang@10.118.0.48" "hongkang@10.118.0.45")
 
 # 源代码路径（末尾必须带斜杠以确保内容同步而不是目录本身）
 SOURCE_PATH="/home/hongkang/safe/"

@@ -43,7 +43,7 @@ def filter_show_gids_output(device):
         return device_info
 
     # Add the remote device's IP list to device_info
-    ips = ["10.0.0.35", "10.0.0.36"]
+    ips = ["10.0.0.35", "10.0.0.36", "10.0.0.42", "10.0.0.40", "10.0.0.45", "10.0.0.48"]
     # Add a list of remote IPs to each device info
     for dev in device_info:
         dev["remote_ips"] = ips
