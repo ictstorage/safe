@@ -21,6 +21,7 @@ enum SlabStatus {
     COLD,
     REMOTE,
     TRANSFERRING,
+    PARITY,
     INVALID,
 };
 

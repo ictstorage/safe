@@ -115,6 +115,35 @@ public:
         }
     }
 
+    // Remove n tail cold slabs from cold slab list
+    // If not enough slabs, return false
+    bool batch_remove_tail_cold_small_object_slab(uint32_t size_class, int batch_num, Slab **batch) {
+        int got = 0;
+        pthread_spin_lock(&cold_small_object_slab_lists_locks_[size_class]);
+        for (int i = 0; i < batch_num; i++) {
+            if (cold_small_object_slab_lists_[size_class].empty()) {
+                break;
+            }
+            auto s = cold_small_object_slab_lists_[size_class].pop_back();
+            batch[i] = s; got++;
+        }
+
+        if (got < batch_num) {
+            // Return the slabs back to the list
+            for (int i = 0; i < got; i++) {
+                cold_small_object_slab_lists_[size_class].push_back(batch[i]);
+                batch[i] = nullptr;
+            }
+            pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
+            return false;
+        }
+
+        pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
+        for (int i = 0; i < batch_num; i++) {
+            update_statistics(batch[i], size_class, 0);
+        }
+        return true;
+    }
 
     // Push back slabs to the global slab cache from thread slab cache or remote slabs.
     void push_back_slabs(common::LinkedList<mm::Slab *> &slabs) {

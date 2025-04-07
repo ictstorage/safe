@@ -9,6 +9,7 @@
 #include "net/net_resource.hh"
 #include "net/rc.hh"
 #include "safe_config.hh"
+#include "swap/ec_stripe.hh"
 #include <chrono>
 #include <mutex>
 #include <pthread.h>
@@ -30,6 +31,8 @@ std::mutex rc_init_lock;
 
 void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
+
+    ec::ec_init();
 
     local_only = config->local_only;
     if (!local_only) {

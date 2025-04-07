@@ -86,6 +86,15 @@ public:
         return r;
     }
 
+    // Used for debugging.
+    // Don't use it in benchmark.
+    uint64_t get_free_page_num() {
+        pthread_spin_lock(&pageheap_lock);
+        auto r = free_pages_;
+        pthread_spin_unlock(&pageheap_lock);
+        return r;
+    }
+
 private:
     // Page size is defined by SAFE, not by system-defined 4KB page
     const uint32_t max_small_slab_pages_; // 128 default

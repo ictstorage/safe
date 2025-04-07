@@ -105,10 +105,10 @@ void test_func(int tid) {
     while (true) {
         // Randomly allocate or reference objects
         // if ((*dist)(*gen) % 10 != 0 && memory_usage.load() < (cap * 7) / 10) {
-        if (memory_usage.load() < (cap * 8) / 10) {
+        if (memory_usage.load() < (cap * 5) / 10) {
             // Allocate an object
             // auto size = random_object_size_generation();
-            auto size = mm::size_map.class_to_size(47);
+            auto size = mm::size_map.class_to_size(29);
             auto obj = safe::salloc(size);
             if (obj == nullptr) {
                 common::error("Object allocation failed");
