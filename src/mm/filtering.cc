@@ -24,7 +24,6 @@ volatile int filtering_termination = 0;
 std::atomic<uint64_t> filtered_slab_count(0);
 
 void Filtering::filtering_one_size_class(int size_class, bool cold) {
-    // TODO: If cold slab too less, we need an additional cold slab list
     uint64_t filtered_pages = 0;
     uint64_t pages_num = 0;
     if (cold) {
@@ -313,17 +312,20 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
 
 void Filtering::filtering_execute(uint64_t interval_us) {
     filtering_instance = new Filtering(interval_us);
+    uint32_t min_filtering_size = 512;
+    auto min_filtering_size_class = size_map.get_size_class(min_filtering_size);
+    common::info("Start filtering, min size class: %d", min_filtering_size_class);
     // Start filtering
     while (!filtering_termination) {
         // Iterate all size classes from large to small
-        for (int i = size_map.get_size_class_num() - 1; i >= 0; i--) {
+        for (int i = size_map.get_size_class_num() - 1; i >= min_filtering_size_class; i--) {
             // Filter hot and unfiltered slabs
             filtering_instance->filtering_one_size_class(i, false);
             if (filtering_termination) {return;}
 
             // Filter cold slabs
-            filtering_instance->filtering_one_size_class(i, true);
-            if (filtering_termination) {return;}
+            // filtering_instance->filtering_one_size_class(i, true);
+            // if (filtering_termination) {return;}
             // Double filtering: filter size class i twice to find cold objects
             // usleep(1000*200);
             // filtering_instance->filtering_one_size_class(i);

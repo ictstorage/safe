@@ -1,0 +1,350 @@
+#include "api/api.hh"
+#include "api/pointer.hh"
+#include "common/debug_info.hh"
+#include "mm/page.hh"
+#include "mm/sizemap.hh"
+#include "safe_config.hh"
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fcntl.h>
+#include <iostream>
+#include <mutex>
+#include <pthread.h>
+#include <random>
+#include <string>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <unordered_map>
+#include <vector>
+#include <thread>
+
+uint64_t cap;
+std::atomic<uint64_t> memory_usage(0);
+std::mt19937_64 *gen;
+std::uniform_int_distribution<uint64_t> *dist;
+
+pthread_barrier_t barrier;
+
+std::atomic<uint64_t> dereference_count{0};
+std::chrono::time_point<std::chrono::system_clock> start_time;
+
+// Trace
+struct Trace {
+    std::string key;
+    int value_size;
+};
+std::vector<Trace> traces;
+
+std::mutex tmp_mtx;
+
+// ===========================================================================
+//                     Trace Loader
+// ===========================================================================
+
+void load_trace(std::string filename) {
+    // Load the trace file
+    FILE *fp = fopen(filename.c_str(), "r");
+    if (fp == nullptr) {
+        common::error("Error opening file: %s", filename.c_str());
+        return;
+    }
+    char line[256];
+    while (fgets(line, sizeof(line), fp) != nullptr) {
+        // Parse the line
+        // timestamp, key, key_size, value_size, client_id, operation, ttl
+        char *token;
+        char *saveptr;
+        char *key = nullptr;
+        int key_size = 0;
+        int value_size = 0;
+        char *operation = nullptr;
+        char *ttl = nullptr;
+        char *client_id = nullptr;
+        char *timestamp = nullptr;
+        char *line_copy = strdup(line);
+        if (line_copy == nullptr) {
+            common::error("Error allocating memory for line copy");
+            continue;
+        }
+        // Tokenize the line
+        token = strtok_r(line_copy, " ", &saveptr);
+        int i = 0;
+        while (token != nullptr) {
+            if (i == 1) {
+                key = token;
+            } else if (i == 2) {
+                key_size = atoi(token);
+            } else if (i == 3) {
+                value_size = atoi(token);
+            } else if (i == 4) {
+                client_id = token;
+            } else if (i == 5) {
+                operation = token;
+            } else if (i == 6) {
+                ttl = token;
+            }
+            i++;
+            token = strtok_r(nullptr, " ", &saveptr);
+        }
+        free(line_copy);
+        if (key == nullptr || key_size <= 0) {
+            common::error("Key or value size is not found");
+            continue;
+        }
+
+        traces.push_back({key, value_size});
+    }
+    fclose(fp);
+    common::info("Warm up %lu traces", traces.size());
+}
+constexpr size_t chunk_size = 1 << 20;
+
+const void* memrchr(const void* s, int c, size_t n) throw() {
+    const unsigned char* p = static_cast<const unsigned char*>(s);
+    while (n--) {
+        if (*(--p) == static_cast<unsigned char>(c)) {
+            return p;
+        }
+    }
+    return nullptr;
+}
+
+void process_chunk(char* start, char* end, int thread_id, std::vector<Trace>* l_traces) {
+    char* ptr = start;
+    uint64_t actual_start = 0, actual_end = 0;
+    if (start != nullptr && start != end && thread_id != 0 && *(start-1) != '\n') {
+        char* newline = static_cast<char*>(memrchr(ptr, '\n', 200));
+        if (newline) {
+            ptr = newline + 1;
+        } else {
+            return;
+        }
+    }
+
+    actual_start = reinterpret_cast<uint64_t>(ptr);
+    while (ptr < end) {
+        char* newline = static_cast<char*>(memchr(ptr, '\n', end - ptr));
+        if (!newline)
+            break;
+        size_t line_length = newline - ptr;
+        std::string line(ptr, line_length);
+        if (line.empty()) {
+            ptr = newline + 1;
+            continue;
+        }
+
+        // Parse the line
+        // timestamp, key, key_size, value_size, client_id, operation, ttl
+        char* token;
+        char* saveptr;
+        std::string key;
+        int key_size = 0;
+        int value_size = 0;
+        char* operation = nullptr;
+        char* ttl = nullptr;
+        char* client_id = nullptr;
+        char* timestamp = nullptr;
+        char* line_copy = strdup(line.c_str());
+        if (line_copy == nullptr) {
+            common::error("Error allocating memory for line copy");
+            continue;
+        }
+        // Tokenize the line
+        token = strtok_r(line_copy, " ", &saveptr);
+        int i = 0;
+        while (token != nullptr) {
+            if (i == 1) {
+                key = std::string(token);
+            } else if (i == 2) {
+                key_size = atoi(token);
+            } else if (i == 3) {
+                value_size = atoi(token);
+            } else if (i == 4) {
+                client_id = token;
+            } else if (i == 5) {
+                operation = token;
+            } else if (i == 6) {
+                ttl = token;
+            }
+            i++;
+            token = strtok_r(nullptr, " ", &saveptr);
+        }
+        free(line_copy);
+        l_traces->push_back({key, value_size});
+        ptr = newline + 1;
+    }
+    actual_end = reinterpret_cast<uint64_t>(ptr);
+}
+
+void parallel_load_trace(const std::string& filename) {
+    int fd = open(filename.c_str(), O_RDONLY);
+    if (fd == -1) {
+        perror("open");
+        return;
+    }
+
+    struct stat st;
+    if (fstat(fd, &st) == -1) {
+        perror("fstat");
+        close(fd);
+        return;
+    }
+    size_t file_size = st.st_size;
+
+    char* data = static_cast<char*>(mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0));
+    if (data == MAP_FAILED) {
+        perror("mmap");
+        close(fd);
+        return;
+    }
+    close(fd);
+
+    std::vector<std::thread> threads;
+    std::vector<std::vector<Trace> *> l_traces;
+    size_t offset = 0;
+    int thread_id = 0;
+    while (offset < file_size) {
+        size_t current_chunk_size = (offset + chunk_size <= file_size) ? chunk_size : (file_size - offset);
+        char* chunk_start = data + offset;
+        char* chunk_end = chunk_start + current_chunk_size;
+        auto thread_traces = new std::vector<Trace>();
+        l_traces.push_back(thread_traces);
+        threads.emplace_back(process_chunk, chunk_start, chunk_end, thread_id, thread_traces);
+        thread_id++;
+        offset += chunk_size;
+    }
+
+    for (auto& t : threads)
+        t.join();
+
+    // Merge the results from all threads
+    for (auto& thread_traces : l_traces) {
+        for (auto& trace : *thread_traces) {
+            traces.push_back(trace);
+        }
+        delete thread_traces;
+    }
+
+    munmap(data, file_size);
+
+    common::info("Loaded %lu traces", traces.size());
+}
+
+// ===========================================================================
+//                     Trace Loader (End)
+// ===========================================================================
+
+void test_func(int tid, int threads_num) {
+    pthread_barrier_wait(&barrier);
+    safe::safe_mutator_register();
+    pthread_barrier_wait(&barrier);
+
+    std::unordered_map<std::string, safe::RemotablePointer*> l_hashmap;
+    uint64_t evictable_size = 0;
+
+    // Warm up with 20% traces
+    for (int i = 0; i < traces.size() * 0.2; i++) {
+        // If the key is already in the hashmap
+        safe::RemotablePointer *ptr = nullptr;
+        if (l_hashmap.find(traces[i].key) != l_hashmap.end()) {
+            ptr = l_hashmap[traces[i].key];
+        }
+        if (ptr != nullptr) {
+            continue;
+            // Reference the object
+            auto obj = ptr;
+            auto ptr = obj->dereference();
+            // Check if object value is the RemotablePointer address
+            auto content = *reinterpret_cast<uint64_t*>(ptr);
+            if (content != reinterpret_cast<uint64_t>(obj)) {
+                common::error("Object value is not the RemotablePointer address, value: %p, address: %p, size class: %d", content, reinterpret_cast<uint64_t>(obj), obj->get_size_class());
+                return;
+            }
+            obj->cancel_dereference();
+        } else {
+            // Allocate an object
+            auto size = traces[i].value_size;
+            auto obj = safe::salloc(size);
+            if (obj == nullptr) {
+                common::error("Object allocation failed");
+                return;
+            }
+            // Set object content to the RemotablePointer address
+            auto ptr = obj->dereference();
+            uint64_t content = reinterpret_cast<uint64_t>(obj);
+            memcpy(ptr, &content, sizeof(uint64_t));
+            obj->cancel_dereference();
+            // Insert the object into the hashmap
+            l_hashmap[traces[i].key] = obj;
+            if (size >= 512) {
+                evictable_size += size;
+            }
+        }
+    }
+    pthread_barrier_wait(&barrier);
+
+    // Start the test
+    common::info("Thread %lu finish", tid);
+    common::info("Evictable size: %lu", evictable_size);
+    while (true)
+        ;
+    safe::safe_mutator_unregister();
+}
+
+int main(int argc, char **argv) {
+    safe::safe_init(argc, argv);
+    cap = safe::safe_get_capacity();
+
+    pthread_barrier_init(&barrier, nullptr, safe::test_config.thread_num);
+
+    common::info("Trace Loading ...");
+    parallel_load_trace(safe::test_config.trace_file_name);
+    common::info("Trace Loading finish");
+    auto threads_num = safe::test_config.thread_num;
+
+    // Start threads to test
+    std::vector<std::thread> threads;
+    for (int i = 0; i < threads_num; i++) {
+        threads.push_back(std::thread(test_func, i, threads_num));
+    }
+
+    // Start a thread to report memory usage
+    std::thread reporter([]() {
+        while (true) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            safe::report_memory_statistics();
+            if (dereference_count.load() == 0) {
+                continue;
+            }
+            common::info("Dereference %lu objects", dereference_count.load());
+            auto cur = std::chrono::system_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start_time);
+            // Calculate the dereference bandwidth
+            auto bandwidth = (((double)dereference_count.load() * 8 * KiB / duration.count()) * 1000) / 1024 / 1024;
+            common::info("Dereference bandwidth: %f MiB/s", bandwidth);
+            if (duration.count() > 600 * 1000) {
+                break;
+            }
+        }
+    });
+
+    // Wait for all threads to finish
+    for (int i = 0; i < threads_num; i++) {
+        threads[i].join();
+    }
+
+    pthread_barrier_destroy(&barrier);
+    safe::safe_exit();
+    common::info("Test Swap I/O finish");
+
+    return 0;
+
+}

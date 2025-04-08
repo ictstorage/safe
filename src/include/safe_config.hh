@@ -21,6 +21,7 @@ struct Option {
 class TestConfig {
 public:
     int thread_num  = 1;
+    std::string trace_file_name = "";
 };
 
 extern TestConfig test_config;
@@ -48,7 +49,7 @@ public:
     // Least interval between two filtering operations on the same slab.
     // 10ms default.
     uint64_t interval_us = 10 * 1000;
-    int filtering_threads_num = 2;
+    int filtering_threads_num = 4;
     //===================================================================
 
     // Evicting

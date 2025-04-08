@@ -47,6 +47,7 @@ void SafeConfig::add_options() {
     add_option('t', "threads_num", "Number of test threads", true, 2);
     add_option(' ', "local_mm", "Use SAFE as a local memory allocator", false, 3);
     add_option('r', "remote_capacity", "Capacity of remote memory", true, 4);
+    add_option('f', "trace_file", "Trace name for testing", true, 5);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -162,6 +163,19 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 std::exit(1);
             }
             max_pages_usage_remote = capacity >> mm::page_shift_;
+            break;
+        }
+        case 5: {
+            if (test_config.trace_file_name != "") {
+                common::error("Trace file name is already set");
+                std::exit(1);
+            }
+            if (cur_arg == "") {
+                common::error("Trace file name is empty");
+                std::exit(1);
+            }
+            test_config.trace_file_name = cur_arg;
+            common::info("Trace file name is %s", test_config.trace_file_name.c_str());
             break;
         }
         default:
