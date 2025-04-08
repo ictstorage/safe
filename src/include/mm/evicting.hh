@@ -3,6 +3,7 @@
 
 #include "common/macros.hh"
 #include "mm/slab.hh"
+#include "swap/ec_stripe.hh"
 #include <sys/types.h>
 
 namespace mm {
@@ -34,6 +35,7 @@ private:
 
     Slab **cold_slabs_batch;
     int max_batch_num;
+    Slab *parity_slabs[ec::ec_p]; // Allocate parity slabs while initializing
 
 };
 

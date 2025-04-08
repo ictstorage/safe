@@ -33,12 +33,24 @@ void Evicting::evicting_execute() {
     common::info("Evicting thread started");
     common::info("Evicting thread min_evicting_size_class: %d", min_evicting_size_class);
     evicting_instance = new Evicting(max_batch_num_);
+    for (int i = 0; i < ec::ec_p; i++) {
+        auto slab = l_pageheap->allocate_slab(size_map.class_to_pages(size_map.get_size_class_num() - 1));
+        if (slab == nullptr) {
+            common::error("Failed to allocate parity slab");
+            DEBUG_PANIC("Failed to allocate parity slab");
+            exit(1);
+        }
+        evicting_instance->parity_slabs[i] = slab;
+    }
 
     while (!evicting_termination) {
         // Iterate all size classes from large to small
         for (int i = size_map.get_size_class_num() - 1; i >= min_evicting_size_class; i--) {
             evicting_instance->evicting_one_size_class(i);
-            if (evicting_termination) {return;}
+            if (evicting_termination) {
+                safe::safe_mutator_unregister();
+                return;
+            }
         }
     }
     safe::safe_mutator_unregister();
@@ -68,24 +80,14 @@ void Evicting::evicting_one_size_class(int size_class) {
             if (i < ec::ec_k) {
                 slabs[i] = cold_slabs_batch[i];
             } else {
-                int try_count = 0;
-                slabs[i] = l_pageheap->allocate_slab(page_num);
-                while (slabs[i] == nullptr) {
-                    try_count++;
-                    if (try_count % 100000 == 0) {
-                        common::error("Failed to allocate slab, size_class: %d, try_count: %d", size_class, try_count);
-                        // mm::l_pageheap->print_pageheap_slab_num();
-                        DEBUG_PANIC("Failed to allocate slab when eviciting");
-                    }
-                    slabs[i] = l_pageheap->allocate_slab(page_num);
-                }
+                slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
             }
 
             auto remote_slab = r_pageheaps[i]->allocate_slab(page_num);
             if (remote_slab == nullptr) {
                 common::error("Failed to allocate remote slab from node id: %d", i);
                 for (int i = 0; i < ec::ec_m; i++) {
-                    common::error("Remote pageheap free slab num: %d", r_pageheaps[i]->get_free_page_num());
+                    common::error("Remote pageheap free page num: %d", r_pageheaps[i]->get_free_page_num());
                 }
                 DEBUG_PANIC("Failed to allocate remote slab");
                 exit(1);
@@ -107,13 +109,9 @@ void Evicting::evicting_one_size_class(int size_class) {
             // Return the slab to pageheap
             l_pageheap->release_slab(slab);
         }
-        // Release parity slabs
         for (int i = ec::ec_k; i < ec::ec_m; i++) {
-            auto slab = slabs[i];
             auto remote_slab = remote_slabs[i];
             remote_slab->set_stat(SlabStatus::PARITY);
-            // Return the slab to pageheap
-            l_pageheap->release_slab(slab);
         }
     }
 }
@@ -239,7 +237,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         ibv_sge sge;
         memset(&sge, 0, sizeof(sge));
         sge.addr = (uintptr_t)slab->get_start_addr();
-        sge.length = slab->get_num_pages() * mm::page_size_;
+        sge.length = slabs[0]->get_num_pages() * mm::page_size_;
         sge.lkey = slab->lkey;
 
         ibv_send_wr wr;

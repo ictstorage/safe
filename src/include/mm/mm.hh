@@ -6,6 +6,7 @@
 #include "mm/pageheap.hh"
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
+#include "swap/ec_stripe.hh"
 #include <atomic>
 #include <cstdint>
 #include <pthread.h>
@@ -30,10 +31,14 @@ inline void report_memory_statistics() {
     auto l_mmaped = _l.first;
     auto l_free = _l.second;
     uint64_t r_mmaped = 0, r_free = 0;
+    uint64_t parity_pages_num_ = 0;
     for (auto &pageheap : r_pageheaps) {
         auto _r = pageheap->get_mmaped_and_free_page_num();
         r_mmaped += _r.first;
         r_free += _r.second;
+        if (pageheap->get_node_id() >= ec::ec_k) {
+            parity_pages_num_ += _r.first - _r.second;
+        }
     }
 
     auto g_stat = global_slab_cache.report_statistics();
@@ -41,13 +46,13 @@ inline void report_memory_statistics() {
     auto cold = g_stat.cold_slabs_count;
     auto other = g_stat.other_slabs_count;
 
-    common::info("==============================================");
+    common::info("==============================================================");
     common::info("Local mmaped pages: %ld, free pages: %ld", l_mmaped, l_free);
-    common::info("Remote mmaped pages: %ld, free pages: %ld", r_mmaped, r_free);
+    common::info("Remote mmaped pages: %ld, free pages: %ld, parity_pages %ld", r_mmaped, r_free, parity_pages_num_);
     common::info("L/R: %f", (double)l_mmaped / r_mmaped);
     common::info("Hot slabs: %ld, Local Cold slabs: %ld, Other slabs: %ld", hot, cold, other);
-    common::info("Hot/Cold: %f", (double)(hot + other) / (cold + r_mmaped - r_free));
-    common::info("==============================================");
+    common::info("Hot/Cold: %f", (double)(hot + other) / (cold + r_mmaped - r_free - parity_pages_num_));
+    common::info("==============================================================");
 }
 
 } // namespace mm

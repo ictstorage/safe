@@ -79,6 +79,10 @@ public:
         return max_pages_usage_ * mm::page_size_;
     }
 
+    int get_node_id() {
+        return node_id_;
+    }
+
     std::pair<uint64_t, uint64_t> get_mmaped_and_free_page_num() {
         pthread_spin_lock(&pageheap_lock);
         auto r = std::make_pair(mmapped_pages_, free_pages_);
