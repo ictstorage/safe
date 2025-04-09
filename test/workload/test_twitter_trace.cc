@@ -245,6 +245,9 @@ void parallel_load_trace(const std::string& filename) {
 void test_func(int tid, int threads_num) {
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_register();
+    if (tid == 0) {
+        start_time = std::chrono::system_clock::now();
+    }
     pthread_barrier_wait(&barrier);
 
     std::unordered_map<std::string, safe::RemotablePointer*> l_hashmap;
@@ -258,7 +261,6 @@ void test_func(int tid, int threads_num) {
             ptr = l_hashmap[traces[i].key];
         }
         if (ptr != nullptr) {
-            continue;
             // Reference the object
             auto obj = ptr;
             auto ptr = obj->dereference();
@@ -290,12 +292,49 @@ void test_func(int tid, int threads_num) {
         }
     }
     pthread_barrier_wait(&barrier);
+    if (tid == 0) {
+        start_time = std::chrono::system_clock::now();
+    }
 
     // Start the test
-    common::info("Thread %lu finish", tid);
-    common::info("Evictable size: %lu", evictable_size);
-    while (true)
-        ;
+    auto start_idx = traces.size() * 0.2;
+    for (int i = start_idx; i < traces.size(); i++) {
+        // If the key is already in the hashmap
+        safe::RemotablePointer *ptr = nullptr;
+        if (l_hashmap.find(traces[i].key) != l_hashmap.end()) {
+            ptr = l_hashmap[traces[i].key];
+        }
+        if (ptr != nullptr) {
+            // Reference the object
+            auto obj = ptr;
+            auto ptr = obj->dereference();
+            // Check if object value is the RemotablePointer address
+            auto content = *reinterpret_cast<uint64_t*>(ptr);
+            if (content != reinterpret_cast<uint64_t>(obj)) {
+                common::error("Object value is not the RemotablePointer address, value: %p, address: %p, size class: %d", content, reinterpret_cast<uint64_t>(obj), obj->get_size_class());
+                return;
+            }
+            obj->cancel_dereference();
+        } else {
+            continue;
+            // Allocate an object
+            auto size = traces[i].value_size;
+            auto obj = safe::salloc(size);
+            if (obj == nullptr) {
+                common::error("Object allocation failed");
+                return;
+            }
+            // Set object content to the RemotablePointer address
+            auto ptr = obj->dereference();
+            uint64_t content = reinterpret_cast<uint64_t>(obj);
+            memcpy(ptr, &content, sizeof(uint64_t));
+            obj->cancel_dereference();
+            // Insert the object into the hashmap
+            l_hashmap[traces[i].key] = obj;
+        }
+        dereference_count++;
+    }
+    pthread_barrier_wait(&barrier);
     safe::safe_mutator_unregister();
 }
 
@@ -316,9 +355,11 @@ int main(int argc, char **argv) {
         threads.push_back(std::thread(test_func, i, threads_num));
     }
 
+    volatile int reporter_termination = 0;
+
     // Start a thread to report memory usage
-    std::thread reporter([]() {
-        while (true) {
+    std::thread reporter([&reporter_termination]() {
+        while (reporter_termination == 0) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             safe::report_memory_statistics();
             if (dereference_count.load() == 0) {
@@ -339,11 +380,15 @@ int main(int argc, char **argv) {
     // Wait for all threads to finish
     for (int i = 0; i < threads_num; i++) {
         threads[i].join();
+        common::info("Thread %d finish", i);
     }
+
+    reporter_termination = 1;
+    reporter.join();
 
     pthread_barrier_destroy(&barrier);
     safe::safe_exit();
-    common::info("Test Swap I/O finish");
+    common::info("Test finish");
 
     return 0;
 

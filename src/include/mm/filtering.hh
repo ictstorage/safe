@@ -47,7 +47,7 @@ private:
     // 10ms interval
     uint32_t interval_us_;
 
-    uint32_t buffer_allocation_timeout = 1000000; // 1000 ms
+    uint32_t buffer_allocation_timeout = 5000; // 1000 ms
 
     void filtering_one_size_class(int size_class, bool cold);
 };

@@ -239,7 +239,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
-    uint32_t local_dereference_timeout = 100000; // 500 us
+    uint32_t local_dereference_timeout = 1000000; // 1s
     // TODO: Why remote dereference time is so long?
     // Track all dereference time more than 5s, and find the root cause
     uint32_t remote_dereference_timeout = 10000000; // 2000 us

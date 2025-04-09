@@ -30,8 +30,6 @@ void Evicting::evicting_execute() {
     int max_batch_num_ = 256;
     uint32_t min_evicting_size = 512;
     int min_evicting_size_class = size_map.get_size_class(min_evicting_size);
-    common::info("Evicting thread started");
-    common::info("Evicting thread min_evicting_size_class: %d", min_evicting_size_class);
     evicting_instance = new Evicting(max_batch_num_);
     for (int i = 0; i < ec::ec_p; i++) {
         auto slab = l_pageheap->allocate_slab(size_map.class_to_pages(size_map.get_size_class_num() - 1));

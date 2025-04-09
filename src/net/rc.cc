@@ -334,7 +334,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
 
     if (g_net_res->first_connection[remote_node_id] == nullptr) {
         g_net_res->first_connection[remote_node_id] = this;
-        common::debug("Initial Reliable Connection established");
+        // common::debug("Initial Reliable Connection established");
     }
 }
 
@@ -536,7 +536,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         common::error("Failed to modify QP to RTS");
         exit(1);
     }
-    common::info("Reliable Connection established with remote node");
+    // common::info("Reliable Connection established with remote node");
 }
 
 // Server side
@@ -694,7 +694,7 @@ ReliableConnection::ReliableConnection(
         common::error("Failed to modify QP to RTS");
         exit(1);
     }
-    common::debug("Reliable Connection established");
+    // common::debug("Reliable Connection established");
 }
 
 } // namespace net

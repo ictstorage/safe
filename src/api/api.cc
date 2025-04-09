@@ -3,6 +3,7 @@
 #include "common/debug_assert.hh"
 #include "mm/evicting.hh"
 #include "mm/filtering.hh"
+#include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
@@ -128,7 +129,6 @@ RemotablePointer *salloc(size_t size) {
             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
             if (duration.count() > object_allocation_timeout) {
                 common::error("Failed to allocate object, duration: %ld, size: %ld", duration.count(), size);
-                // mm::l_pageheap->print_pageheap_slab_num();
                 DEBUG_PANIC("Failed to allocate object");
             }
         }

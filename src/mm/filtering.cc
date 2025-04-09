@@ -33,8 +33,8 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
         pages_num += global_slab_cache.other_slabs_count_[size_class].load();
     }
     while (filtering_termination == 0) {
-        uint32_t hotness_decrease = 16;
-        uint32_t hotness_threshold_low = 8;
+        uint32_t hotness_decrease = 4;
+        uint32_t hotness_threshold_low = 2;
 
         auto filter_pages_threshold = pages_num; // Can be adjusted to a smaller value
         if (filtered_pages > filter_pages_threshold) {
@@ -253,7 +253,8 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                             auto cur = std::chrono::system_clock::now();
                             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
                             if (duration.count() > filtering_instance->buffer_allocation_timeout) {
-                                common::error("Failed to allocate cold buffer");
+                                common::error("Failed to allocate cold buffer, page num: %d", size_map.class_to_pages(size_class));
+                                mm::l_pageheap->print_pageheap_slab_num();
                                 DEBUG_PANIC("Failed to allocate cold buffer");
                                 exit(1);
                             }
@@ -314,7 +315,7 @@ void Filtering::filtering_execute(uint64_t interval_us) {
     filtering_instance = new Filtering(interval_us);
     uint32_t min_filtering_size = 512;
     auto min_filtering_size_class = size_map.get_size_class(min_filtering_size);
-    common::info("Start filtering, min size class: %d", min_filtering_size_class);
+    // common::info("Start filtering, min size class: %d", min_filtering_size_class);
     // Start filtering
     while (!filtering_termination) {
         // Iterate all size classes from large to small

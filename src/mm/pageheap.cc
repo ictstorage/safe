@@ -47,6 +47,14 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
         slab = allocate_large_slab(num_pages);
         if (slab == nullptr) {
             stat_check();
+            if (free_large_slab_num != 0) {
+                common::error("Free large slab remains in pageheap %d, allocate page num %d failed", free_large_slab_num, num_pages);
+                for (auto it = free_large_slab_set.begin(); it != free_large_slab_set.end(); it++) {
+                    auto slab = *it;
+                    common::error("Free large slab %p, page num %d", slab->get_start_addr(), slab->get_num_pages());
+                }
+                DEBUG_PANIC("Free large slab remains in pageheap");
+            }
             pthread_spin_unlock(&pageheap_lock);
             return nullptr;
         }
