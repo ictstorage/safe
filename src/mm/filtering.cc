@@ -217,6 +217,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
                             if (duration.count() > filtering_instance->buffer_allocation_timeout) {
                                 common::error("Failed to allocate hot buffer");
+                                mm::l_pageheap->print_pageheap_slab_num();
                                 DEBUG_PANIC("Failed to allocate hot buffer");
                                 exit(1);
                             }

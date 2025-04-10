@@ -47,13 +47,10 @@ public:
 
     void print_pageheap_slab_num() {
         pthread_spin_lock(&pageheap_lock);
-        static int print_count = 0;
-        if (print_count++ % 100 != 0) {
-            pthread_spin_unlock(&pageheap_lock);
-            return;
-        }
         for (int i = 0; i < max_small_slab_pages_; i++) {
-            common::info("Free small slab num %d: %d", i, free_small_slab_nums[i]);
+            if (free_small_slab_nums[i] != 0) {
+                common::info("Free small slab num %d: %d", i, free_small_slab_nums[i]);
+            }
         }
         common::info("Free large slab num: %d", free_large_slab_num);
         common::info("Free pages: %ld, Used pages: %ld", free_pages_, used_pages_);
@@ -90,11 +87,16 @@ public:
         return r;
     }
 
-    // Used for debugging.
-    // Don't use it in benchmark.
     uint64_t get_free_page_num() {
         pthread_spin_lock(&pageheap_lock);
         auto r = free_pages_;
+        pthread_spin_unlock(&pageheap_lock);
+        return r;
+    }
+
+    double get_used_page_ratio() {
+        pthread_spin_lock(&pageheap_lock);
+        double r = static_cast<double>(used_pages_) / static_cast<double>(max_pages_usage_);
         pthread_spin_unlock(&pageheap_lock);
         return r;
     }

@@ -33,7 +33,13 @@ std::uniform_int_distribution<uint64_t> *dist;
 
 pthread_barrier_t barrier;
 
+struct Obj {
+    safe::RemotablePointer *rp;
+    int size;
+};
+
 std::atomic<uint64_t> dereference_count{0};
+std::atomic<uint64_t> dereference_object_amount{0};
 std::chrono::time_point<std::chrono::system_clock> start_time;
 
 // Trace
@@ -250,15 +256,17 @@ void test_func(int tid, int threads_num) {
     }
     pthread_barrier_wait(&barrier);
 
-    std::unordered_map<std::string, safe::RemotablePointer*> l_hashmap;
+    std::unordered_map<std::string, struct Obj> l_hashmap;
     uint64_t evictable_size = 0;
 
     // Warm up with 20% traces
     for (int i = 0; i < traces.size() * 0.2; i++) {
         // If the key is already in the hashmap
         safe::RemotablePointer *ptr = nullptr;
+        int obj_size = 0;
         if (l_hashmap.find(traces[i].key) != l_hashmap.end()) {
-            ptr = l_hashmap[traces[i].key];
+            auto obj_ = l_hashmap[traces[i].key];
+            ptr = obj_.rp;
         }
         if (ptr != nullptr) {
             // Reference the object
@@ -285,7 +293,7 @@ void test_func(int tid, int threads_num) {
             memcpy(ptr, &content, sizeof(uint64_t));
             obj->cancel_dereference();
             // Insert the object into the hashmap
-            l_hashmap[traces[i].key] = obj;
+            l_hashmap[traces[i].key] = {obj, size};
             if (size >= 512) {
                 evictable_size += size;
             }
@@ -301,8 +309,11 @@ void test_func(int tid, int threads_num) {
     for (int i = start_idx; i < traces.size(); i++) {
         // If the key is already in the hashmap
         safe::RemotablePointer *ptr = nullptr;
+        int obj_size = 0;
         if (l_hashmap.find(traces[i].key) != l_hashmap.end()) {
-            ptr = l_hashmap[traces[i].key];
+            auto obj_ = l_hashmap[traces[i].key];
+            ptr = obj_.rp;
+            obj_size = obj_.size;
         }
         if (ptr != nullptr) {
             // Reference the object
@@ -330,7 +341,7 @@ void test_func(int tid, int threads_num) {
             memcpy(ptr, &content, sizeof(uint64_t));
             obj->cancel_dereference();
             // Insert the object into the hashmap
-            l_hashmap[traces[i].key] = obj;
+            l_hashmap[traces[i].key] = {obj, size};
         }
         dereference_count++;
     }
@@ -369,8 +380,8 @@ int main(int argc, char **argv) {
             auto cur = std::chrono::system_clock::now();
             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start_time);
             // Calculate the dereference bandwidth
-            auto bandwidth = (((double)dereference_count.load() * 8 * KiB / duration.count()) * 1000) / 1024 / 1024;
-            common::info("Dereference bandwidth: %f MiB/s", bandwidth);
+            auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
+            common::info("Dereference throughput: %f kops", bandwidth);
             if (duration.count() > 600 * 1000) {
                 break;
             }

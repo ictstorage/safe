@@ -138,6 +138,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         }
         if (check_timeout(start, remote_dereference_timeout)) {
             common::error("Allocate slab too long in remote dereference, page num: %d", slab_m->get_num_pages());
+            mm::l_pageheap->print_pageheap_slab_num();
             DEBUG_PANIC("Allocate slab too long in remote dereference");
             exit(1);
         }
