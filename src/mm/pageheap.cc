@@ -36,6 +36,10 @@ void PageHeap::stat_check() {
 
 Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     pthread_spin_lock(&pageheap_lock);
+    if (used_pages_ + num_pages > max_pages_usage_) {
+        pthread_spin_unlock(&pageheap_lock);
+        return nullptr;
+    }
     stat_check();
     Slab *slab = nullptr;
 
@@ -55,6 +59,7 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
                 }
                 DEBUG_PANIC("Free large slab remains in pageheap");
             }
+            stat_check();
             pthread_spin_unlock(&pageheap_lock);
             return nullptr;
         }
@@ -82,6 +87,10 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
 void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages, uint32_t *got, Slab **slabs) {
     pthread_spin_lock(&pageheap_lock);
     stat_check();
+    if (slab_nums * num_pages + used_pages_ > max_pages_usage_) {
+        auto available_pages = max_pages_usage_ - used_pages_;
+        slab_nums = available_pages / num_pages;
+    }
     auto slab_got = 0;
     while (slab_got < slab_nums) {
         Slab *slab = find_free_small_slab(num_pages);
@@ -140,9 +149,9 @@ Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
     // Align to min_mmap_pages_
     auto aligned_num_pages = num_pages % least_mmap_pages_ == 0 ? num_pages : (num_pages / least_mmap_pages_+ 1) * least_mmap_pages_;
 
-    if (mmapped_pages_ + aligned_num_pages > max_pages_usage_) {
-        return nullptr;
-    }
+    // if (mmapped_pages_ + aligned_num_pages > max_pages_usage_) {
+    //     return nullptr;
+    // }
 
     auto memory_size = aligned_num_pages * mm::page_size_;
     void *hugepage_addr = nullptr;

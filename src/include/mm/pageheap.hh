@@ -18,6 +18,13 @@
 
 namespace mm {
 
+struct PageHeapStat {
+    uint64_t free_pages;
+    uint64_t used_pages;
+    uint64_t mmapped_pages;
+    uint64_t max_pages_usage;
+};
+
 class PageHeap {
 public:
     PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages, bool local_only = false, int node_id = -1)
@@ -80,11 +87,15 @@ public:
         return node_id_;
     }
 
-    std::pair<uint64_t, uint64_t> get_mmaped_and_free_page_num() {
+    PageHeapStat get_pageheap_stat() {
         pthread_spin_lock(&pageheap_lock);
-        auto r = std::make_pair(mmapped_pages_, free_pages_);
+        PageHeapStat stat;
+        stat.free_pages = free_pages_;
+        stat.used_pages = used_pages_;
+        stat.mmapped_pages = mmapped_pages_;
+        stat.max_pages_usage = max_pages_usage_;
         pthread_spin_unlock(&pageheap_lock);
-        return r;
+        return stat;
     }
 
     uint64_t get_free_page_num() {
