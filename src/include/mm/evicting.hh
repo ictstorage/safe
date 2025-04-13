@@ -21,7 +21,7 @@ public:
     DISALLOW_COPY_AND_MOVE(Evicting);
 
     // Execute evicting
-    static void evicting_execute();
+    static void evicting_execute(int min_evicting_size);
 
     static void terminate() {
         evicting_termination = 1;

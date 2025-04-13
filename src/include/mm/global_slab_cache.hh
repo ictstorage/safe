@@ -10,6 +10,7 @@
 #include "common/normal_list.hh"
 #include "mm/slab.hh"
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <pthread.h>
@@ -75,6 +76,10 @@ public:
         delete[] other_slabs_count_;
     }
     DISALLOW_COPY_AND_MOVE(GlobalSlabCache);
+
+    void set_min_evicting_size_class(int min_evicting_size) {
+        min_evicting_size_class = size_map.get_size_class(min_evicting_size);
+    }
 
     // Push back cold slab from cold slab list
     void push_back_cold_small_object_slab(uint32_t size_class, Slab *slab) {
@@ -288,21 +293,27 @@ public:
     struct GlobalSlabCacheStatus {
         uint64_t hot_slabs_count;
         uint64_t cold_slabs_count;
+        uint64_t unfiltered_slabs_count;
         uint64_t other_slabs_count;
     };
 
     GlobalSlabCacheStatus report_statistics() {
-        uint64_t hot_all = 0, cold_all = 0, other_all = 0;
-        for (size_t i = 0; i < size_map.get_size_class_num(); ++i) {
+        uint64_t hot_all = 0, cold_all = 0, unfiltered_all = 0, other_all = 0;
+        for (size_t i = 0; i < min_evicting_size_class; i++) {
+            other_all += other_slabs_count_[i].load();
+            DEBUG_ASSERT(hot_slabs_count_[i].load() == 0, "Hot slabs should be zero");
+            DEBUG_ASSERT(cold_slabs_count_[i].load() == 0, "Cold slabs should be zero");
+        }
+        for (size_t i = min_evicting_size_class; i < size_map.get_size_class_num(); ++i) {
             uint64_t hot = hot_slabs_count_[i].load();
             uint64_t cold = cold_slabs_count_[i].load();
-            uint64_t other = other_slabs_count_[i].load();
+            uint64_t unfiltered = other_slabs_count_[i].load();
             hot_all += hot;
             cold_all += cold;
-            other_all += other;
+            unfiltered_all += unfiltered;
         }
 
-        return {hot_all, cold_all, other_all};
+        return {hot_all, cold_all, unfiltered_all, other_all};
     }
 
 
@@ -333,6 +344,8 @@ private:
     std::atomic<uint64_t> *hot_slabs_count_;
     std::atomic<uint64_t> *cold_slabs_count_;
     std::atomic<uint64_t> *other_slabs_count_;
+
+    int min_evicting_size_class = 0;
 };
 
 extern GlobalSlabCache global_slab_cache;

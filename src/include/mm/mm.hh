@@ -32,13 +32,13 @@ inline void report_memory_statistics() {
     auto l_mmaped = _l.mmapped_pages;
     auto l_used = _l.used_pages;
     auto l_available = _l.max_pages_usage - _l.used_pages;
-    uint64_t r_used = 0;
+    uint64_t r_mmaped = 0;
     std::vector<int> r_used_ratio;
     uint64_t parity_pages_num_ = 0;
     uint64_t data_pages_num_ = 0;
     for (auto &pageheap : r_pageheaps) {
         auto _r = pageheap->get_pageheap_stat();
-        r_used = _r.used_pages;
+        r_mmaped += _r.mmapped_pages;
         auto ratio_ = static_cast<double>(_r.used_pages) / static_cast<double>(_r.max_pages_usage);
         r_used_ratio.push_back(ratio_ * 100);
         if (pageheap->get_node_id() >= ec::ec_k) {
@@ -51,19 +51,20 @@ inline void report_memory_statistics() {
     auto g_stat = global_slab_cache.report_statistics();
     auto hot = g_stat.hot_slabs_count;
     auto cold = g_stat.cold_slabs_count;
+    auto unfiltered = g_stat.unfiltered_slabs_count;
     auto other = g_stat.other_slabs_count;
 
     common::info("==================================================================");
     common::info("Local mmaped pages: %ld, used pages: %ld, available pages: %ld", l_mmaped, l_used, l_available);
-    common::info("Remote mmaped pages: %ld, data pages: %ld, parity_pages %ld", r_used, data_pages_num_, parity_pages_num_);
+    common::info("Remote mmaped pages: %ld, data pages: %ld, parity_pages %ld", r_mmaped, data_pages_num_, parity_pages_num_);
     printf("\tRemote used ratio: [");
     for (size_t i = 0; i < r_pageheaps.size(); i++) {
         printf("%d%% ", r_used_ratio[i]);
     }
     printf("]\n");
     common::info("Local Ratio: %f", (double)(l_used) / (l_used + data_pages_num_));
-    common::info("Hot slabs: %ld, Local Cold slabs: %ld, Other slabs: %ld", hot, cold, other);
-    common::info("Hot/Cold: %f", (double)(hot + other) / (cold + r_used - parity_pages_num_));
+    common::info("Hot: %ld, Local Cold: %ld, Unfiltered: %ld, Other: %ld", hot, cold, unfiltered, other);
+    common::info("Hot/Cold: %f", (double)(hot + other + unfiltered) / (cold + data_pages_num_));
     common::info("==================================================================");
 }
 

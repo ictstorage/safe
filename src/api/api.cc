@@ -33,6 +33,8 @@ std::mutex rc_init_lock;
 void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
 
+    mm::global_slab_cache.set_min_evicting_size_class(config->min_evicting_size);
+
     ec::ec_init();
 
     local_only = config->local_only;
@@ -66,7 +68,7 @@ void safe_init(int argc, char **argv) {
 
     // Start filtering threads
     for (int i = 0; i < config->filtering_threads_num; i++) {
-        filtering_threads.push_back(std::thread(mm::Filtering::filtering_execute, config->interval_us));
+        filtering_threads.push_back(std::thread(mm::Filtering::filtering_execute, config->interval_us, config->min_evicting_size));
         if (i == 0) {
             // Wait for fisrt RC to be initialized
             usleep(500000);
@@ -76,7 +78,7 @@ void safe_init(int argc, char **argv) {
     // Start evicting thread
     if (!local_only) {
         for (int i = 0; i < config->evict_threads_num; i++) {
-            evicting_threads.push_back(std::thread(mm::Evicting::evicting_execute));
+            evicting_threads.push_back(std::thread(mm::Evicting::evicting_execute, config->min_evicting_size));
         }
     }
 }

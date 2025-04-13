@@ -32,7 +32,7 @@ public:
     ~Filtering();
 
     // Execute filtering
-    static void filtering_execute(uint64_t interval_us);
+    static void filtering_execute(uint64_t interval_us, int min_evicting_size);
     static void terminate() {
         filtering_termination = 1;
     }

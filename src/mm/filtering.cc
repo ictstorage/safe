@@ -2,6 +2,7 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
+#include "mm/mm.hh"
 #include "mm/sizemap.hh"
 #include "api/pointer.hh"
 #include "mm/slab.hh"
@@ -33,10 +34,10 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
         pages_num += global_slab_cache.other_slabs_count_[size_class].load();
     }
     while (filtering_termination == 0) {
-        uint32_t hotness_decrease = 4;
+        uint32_t hotness_decrease = 8;
         uint32_t hotness_threshold_low = 2;
 
-        auto filter_pages_threshold = pages_num; // Can be adjusted to a smaller value
+        auto filter_pages_threshold = pages_num / 2; // Can be adjusted to a smaller value
         if (filtered_pages > filter_pages_threshold) {
             return;
         }
@@ -255,7 +256,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start);
                             if (duration.count() > filtering_instance->buffer_allocation_timeout) {
                                 common::error("Failed to allocate cold buffer, page num: %d", size_map.class_to_pages(size_class));
-                                mm::l_pageheap->print_pageheap_slab_num();
+                                mm::report_memory_statistics();
                                 DEBUG_PANIC("Failed to allocate cold buffer");
                                 exit(1);
                             }
@@ -312,9 +313,9 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
     }
 }
 
-void Filtering::filtering_execute(uint64_t interval_us) {
+void Filtering::filtering_execute(uint64_t interval_us, int min_evicting_size) {
     filtering_instance = new Filtering(interval_us);
-    uint32_t min_filtering_size = 512;
+    uint32_t min_filtering_size = min_evicting_size;
     auto min_filtering_size_class = size_map.get_size_class(min_filtering_size);
     // common::info("Start filtering, min size class: %d", min_filtering_size_class);
     // Start filtering

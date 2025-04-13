@@ -113,7 +113,7 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
         std::exit(1);
     }
     // Print device attributes
-    std::cout << g_net_res->toString() << std::endl;
+    // std::cout << g_net_res->toString() << std::endl;
 
     return 0;
 }

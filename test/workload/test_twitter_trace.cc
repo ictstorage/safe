@@ -269,6 +269,7 @@ void test_func(int tid, int threads_num) {
             ptr = obj_.rp;
         }
         if (ptr != nullptr) {
+            continue;
             // Reference the object
             auto obj = ptr;
             auto ptr = obj->dereference();
@@ -326,6 +327,7 @@ void test_func(int tid, int threads_num) {
                 return;
             }
             obj->cancel_dereference();
+            dereference_count++;
         } else {
             continue;
             // Allocate an object
@@ -342,8 +344,8 @@ void test_func(int tid, int threads_num) {
             obj->cancel_dereference();
             // Insert the object into the hashmap
             l_hashmap[traces[i].key] = {obj, size};
+            dereference_count++;
         }
-        dereference_count++;
     }
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_unregister();

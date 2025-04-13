@@ -26,10 +26,9 @@ namespace mm {
 thread_local Evicting *evicting_instance = nullptr;
 volatile int evicting_termination = 0;
 
-void Evicting::evicting_execute() {
+void Evicting::evicting_execute(int min_evicting_size) {
     safe::safe_mutator_register();
     int max_batch_num_ = 256;
-    uint32_t min_evicting_size = 512;
     int min_evicting_size_class = size_map.get_size_class(min_evicting_size);
     evicting_instance = new Evicting(max_batch_num_);
     for (int i = 0; i < ec::ec_p; i++) {
@@ -61,7 +60,7 @@ void Evicting::evicting_execute() {
             }
         }
         used_page_ratio = l_pageheap->get_used_page_ratio();
-        if (evicted_pages_amount == 0 && used_page_ratio > 0.95) {
+        if (evicted_pages_amount < (1 * MiB / page_size_) && used_page_ratio > 0.95) {
             // Start evicting non-cold slabs
             evicting_instance->evict_non_cold_slabs(min_evicting_size_class);
         }
@@ -76,7 +75,7 @@ void Evicting::evicting_execute() {
     4. if yes, return
 */
 int Evicting::evict_cold_slabs(int min_evicting_size_class) {
-    int evicted_limit = 256 * MiB / mm::page_size_;
+    int evicted_limit = 512 * MiB / mm::page_size_;
     int evicted_pages = 0;
     while (true) {
         if (evicting_termination) {
@@ -156,7 +155,7 @@ int Evicting::evict_cold_slabs(int min_evicting_size_class) {
     4. if yes, return
 */
 void Evicting::evict_non_cold_slabs(int min_evicting_size_class) {
-    int evicted_limit = 1 * MiB / mm::page_size_;
+    int evicted_limit = 128 * MiB / mm::page_size_;
     int evicted_pages = 0;
     while (true) {
         if (evicting_termination) {
