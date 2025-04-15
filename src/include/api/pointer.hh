@@ -8,9 +8,31 @@
 #include <pthread.h>
 #include <sys/types.h>
 #include <unordered_map>
+#include "mm/mm.hh"
 #include <chrono>
 
 namespace safe {
+
+#if (BREAKDOWN_EXP)
+struct RemoteDereferenceBreakDown {
+    uint32_t wait_other_thread_fetch_slab = 0;
+    uint32_t slab_allocation = 0;
+    uint32_t slab_transfer = 0;
+    uint32_t pointer_set_local = 0;
+    uint32_t release_resource = 0;
+    uint32_t local_dereference = 0;
+    uint32_t total;
+    int size_class;
+};
+#endif
+
+extern volatile int eval;
+
+void dump_breakdown();
+
+inline void start_eval() {
+    eval = 1;
+}
 
 enum Granularity {
     slab_granularity = 1,
@@ -96,6 +118,11 @@ private:
     uint32_t size_class_;
     // Free object by deconstructing RemotablePointer.
     void free();
+#if (BREAKDOWN_EXP)
+    void fetch_remote_slab(uint64_t remote_slab_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
+#else
     void fetch_remote_slab(uint64_t remote_slab_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);

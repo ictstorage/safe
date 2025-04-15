@@ -6,10 +6,12 @@
 #include "mm/sizemap.hh"
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <pthread.h>
 #include <sys/types.h>
+#include <vector>
 #include "mm/mm.hh"
 #include "mm/slab.hh"
 #include "net/net_resource.hh"
@@ -26,7 +28,44 @@ pthread_spinlock_t remote_reverse_pointer_map_lock;
 // Slab ID << 13 + Object Slot -> RemotablePointer *
 std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
 
+#if (BREAKDOWN_EXP)
+pthread_spinlock_t remote_dereference_breakdown_lock;
+std::vector<RemoteDereferenceBreakDown> remote_dereference_breakdown;
+#endif
+
+volatile int eval = 0;
+
+void dump_breakdown() {
+#if (BREAKDOWN_EXP)
+    // Open file for writing
+    common::info("Dumping remote dereference breakdown");
+    FILE *fp = fopen("remote_dereference_breakdown.txt", "w");
+    if (fp == nullptr) {
+        common::error("Failed to open file for writing");
+        return;
+    }
+
+    // Write breakdown data to file
+    pthread_spin_lock(&remote_dereference_breakdown_lock);
+    for (const auto &breakdown : remote_dereference_breakdown) {
+        fprintf(fp, "%u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab, 
+                breakdown.slab_allocation, breakdown.slab_transfer,
+                breakdown.pointer_set_local, breakdown.release_resource, breakdown.local_dereference, breakdown.total,
+                breakdown.size_class);
+    }
+    pthread_spin_unlock(&remote_dereference_breakdown_lock);
+    fclose(fp);
+    common::info("Dumped remote dereference breakdown");
+    exit(0);
+#endif
+}
+
 void reverse_pointer_map_init() {
+#if (BREAKDOWN_EXP)
+    if (pthread_spin_init(&remote_dereference_breakdown_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+        DEBUG_PANIC("Failed to initialize remote dereference breakdown lock");
+    }
+#endif
     if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
         DEBUG_PANIC("Failed to initialize reverse pointer map lock");
     }
@@ -64,9 +103,6 @@ RemotablePointer::~RemotablePointer() {
     free();
 }
 
-// TODO: Check timeout every 1000 cycles in the loop
-// to avoid too many system calls
-
 bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_t timeout) {
     auto end = std::chrono::high_resolution_clock::now();
     // get elapsed time in us
@@ -79,9 +115,15 @@ bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_
 }
 
 // Access remote object by fetching whole slab
+#if (BREAKDOWN_EXP)
+void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
+                       std::chrono::high_resolution_clock::time_point start,
+                       uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown) {
+#else
 void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
                        std::chrono::high_resolution_clock::time_point start,
                        uint32_t remote_dereference_timeout) {
+#endif
     // Get slab metadata from slabid_to_slab_map
     auto slab_m = mm::find_slab_and_remove(remote_slab_id);
     if (slab_m == nullptr) {
@@ -99,6 +141,14 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
                 return;
             }
         }
+
+        // ============================== Breakdown ==========================
+        #if (BREAKDOWN_EXP)
+        auto cur = std::chrono::high_resolution_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::microseconds>(cur - start);
+        breakdown.wait_other_thread_fetch_slab += duration.count();
+        #endif
+        // ============================== Breakdown ==========================
         return;
     }
 
@@ -143,6 +193,14 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             exit(1);
         }
     }
+    // ============================== Breakdown ==========================
+    #if (BREAKDOWN_EXP)
+    auto cur = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(cur - start);
+    breakdown.slab_allocation += duration.count();
+    #endif
+    // ============================== Breakdown ==========================
+
     new_slab->set_size_class(slab_m->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
     // Swap in the slab
@@ -186,6 +244,14 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         exit(1);
     }
     net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+
+    // ============================== Breakdown ==========================
+    #if (BREAKDOWN_EXP)
+    auto cur2 = std::chrono::high_resolution_clock::now();
+    duration = std::chrono::duration_cast<std::chrono::microseconds>(cur2 - cur);
+    breakdown.slab_transfer += duration.count();
+    #endif
+    // ============================== Breakdown ==========================
 
 
     // TODO: Problem: slab_m may be hold by many threads
@@ -233,10 +299,27 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         new_slab->mark_slot(i);
     }
 
+    //=============================== Breakdown ==========================
+    #if (BREAKDOWN_EXP)
+    auto cur3 = std::chrono::high_resolution_clock::now();
+    duration = std::chrono::duration_cast<std::chrono::microseconds>(cur3 - cur2);
+    breakdown.pointer_set_local += duration.count();
+    #endif
+    // ============================== Breakdown ==========================
+
     // Add slab back to global slab list
     mm::global_slab_cache.push_back_small_object_slab(slab_m->get_size_class(), new_slab);
     // release remote slab
     mm::r_pageheaps[remote_node_id]->release_slab(slab_m);
+
+    //================================ Breakdown ==========================
+    #if (BREAKDOWN_EXP)
+    auto cur4 = std::chrono::high_resolution_clock::now();
+    duration = std::chrono::duration_cast<std::chrono::microseconds>(cur4 - cur3);
+    breakdown.release_resource += duration.count();
+    #endif
+    // ============================== Breakdown ==========================
+
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
@@ -248,6 +331,11 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     int try_count = 0;
+#if (BREAKDOWN_EXP)
+    RemoteDereferenceBreakDown breakdown;
+    int if_remote_access = 0;
+    auto function_start = start;
+#endif
     while (true) {
         try_count++;
         // Load Pointer
@@ -256,8 +344,30 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
         // If P bit unset, fetch the whole slab
         // And try again
         if (!(_rp & present_mask)) {
+            if (try_count != 1) {
+                start = std::chrono::high_resolution_clock::now();
+            }
             uint64_t slab_id = _rp & slab_id_mask;
+            if (granularity_ == slab_granularity) {
+                #if (BREAKDOWN_EXP)
+                if (eval) {
+                    if_remote_access = 1;
+                }
+                fetch_remote_slab(slab_id, start, remote_dereference_timeout, breakdown);
+                #else
             fetch_remote_slab(slab_id, start, remote_dereference_timeout);
+                #endif
+            } else {
+                uint32_t offset = get_object_slot(_rp);
+                #if (BREAKDOWN_EXP)
+                if (eval) {
+                    if_remote_access = 1;
+                }
+                fetch_remote_slab(slab_id, start, remote_dereference_timeout, breakdown);
+                #else
+                fetch_remote_object(slab_id, offset, start, remote_dereference_timeout);
+                #endif
+            }
             start = std::chrono::high_resolution_clock::now();
             continue;
         }
@@ -315,6 +425,22 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     reverse_pointer_map.erase(reinterpret_cast<void*>((_rp & address_mask) | address_prefix));
                     reverse_pointer_map[new_obj] = this;
                     pthread_spin_unlock(&reverse_pointer_map_lock);
+
+                    // ============================== Breakdown ==========================
+                    #if (BREAKDOWN_EXP)
+                    if (if_remote_access) {
+                        auto function_end = std::chrono::high_resolution_clock::now();
+                        auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(function_end - function_start);
+                        auto local_dereference_time = std::chrono::duration_cast<std::chrono::microseconds>(function_end - start);
+                        breakdown.local_dereference = local_dereference_time.count();
+                        breakdown.total = elapsed_us.count();
+                        breakdown.size_class = size_class_;
+                        pthread_spin_lock(&remote_dereference_breakdown_lock);
+                        remote_dereference_breakdown.push_back(breakdown);
+                        pthread_spin_unlock(&remote_dereference_breakdown_lock);
+                    }
+                    #endif
+                    // ============================== Breakdown ==========================
                     return new_obj;
                 }
             }
@@ -331,24 +457,21 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
         auto res = cas_pointer(_rp, _rp_h);
         if (res) {
             // Success
-            // ========================== Dereference Time ===============================
-            // auto cur_time = std::chrono::high_resolution_clock::now();
-            // // get elapsed time in ns
-            // auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(cur_time - start);
-            // static uint64_t total_time = 0;
-            // static uint64_t total_count = 0;
-            // static uint64_t max = 0;
-            // if (elapsed_ns.count() > max) {
-            //     max = elapsed_ns.count();
-            //     common::info("Max dereference time %d ns", max);
-            // }
-            // total_count++;
-            // total_time += elapsed_ns.count();
-            // if (total_count % 10000 == 0) {
-            //     common::info("Average dereference time %d ns", total_time / total_count);
-            // }
-            // ========================== Dereference Time ===============================
-
+            // ============================== Breakdown ==========================
+            #if (BREAKDOWN_EXP)
+            if (if_remote_access) {
+                auto function_end = std::chrono::high_resolution_clock::now();
+                auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(function_end - function_start);
+                auto local_dereference_time = std::chrono::duration_cast<std::chrono::microseconds>(function_end - start);
+                breakdown.local_dereference = local_dereference_time.count();
+                breakdown.total = elapsed_us.count();
+                breakdown.size_class = size_class_;
+                pthread_spin_lock(&remote_dereference_breakdown_lock);
+                remote_dereference_breakdown.push_back(breakdown);
+                pthread_spin_unlock(&remote_dereference_breakdown_lock);
+            }
+            #endif
+            // ============================== Breakdown ==========================
             return reinterpret_cast<void*>((_rp & address_mask) | address_prefix);
         }
         // If failed, continue and try again

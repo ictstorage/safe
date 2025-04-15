@@ -302,6 +302,7 @@ void test_func(int tid, int threads_num) {
     }
     pthread_barrier_wait(&barrier);
     if (tid == 0) {
+        safe::start_eval(); // Used for breakdown and analysis
         start_time = std::chrono::system_clock::now();
     }
 
@@ -384,6 +385,9 @@ int main(int argc, char **argv) {
             // Calculate the dereference bandwidth
             auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
             common::info("Dereference throughput: %f kops", bandwidth);
+            if (duration.count() > 120 * 1000) { // 2 minutes
+                safe::dump_breakdown();
+            }
             if (duration.count() > 600 * 1000) {
                 break;
             }

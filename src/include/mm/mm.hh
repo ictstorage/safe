@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <vector>
 
+#define BREAKDOWN_EXP 0
+
 namespace mm {
 
 extern PageHeap *l_pageheap;
