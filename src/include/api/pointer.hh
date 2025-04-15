@@ -39,7 +39,7 @@ enum Granularity {
     object_granularity = 2
 };
 
-extern Granularity granularity;
+extern Granularity granularity_;
 
 class RemotablePointer {
 public:
@@ -79,6 +79,10 @@ public:
 
     static inline uint8_t get_hotness_byte(uint64_t p) {
         return (p >> hotness_shift) & 0xFFULL;
+    }
+
+    static inline uint32_t get_object_slot(uint64_t p) {
+        return (p >> object_slot_shift) & (0x1FFFULL);
     }
 
     static inline uint64_t set_hotness_byte(uint64_t p, uint8_t h) {
@@ -124,6 +128,10 @@ private:
         uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
 #else
     void fetch_remote_slab(uint64_t remote_slab_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout);
+#endif
+    void fetch_remote_object(uint64_t remote_slab_id, uint32_t offset,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
 

@@ -3,6 +3,7 @@
 #include "common/debug_info.hh"
 #include "common/string_util.hh"
 #include <cstdlib>
+#include <infiniband/verbs_exp.h>
 #include <iostream>
 #include <string>
 
@@ -48,6 +49,7 @@ void SafeConfig::add_options() {
     add_option(' ', "local_mm", "Use SAFE as a local memory allocator", false, 3);
     add_option('r', "remote_capacity", "Capacity of remote memory", true, 4);
     add_option('f', "trace_file", "Trace name for testing", true, 5);
+    add_option('g', "granularity", "Swap-in granularity", true, 6);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -178,6 +180,17 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
             common::info("Trace file name is %s", test_config.trace_file_name.c_str());
             break;
         }
+        case 6: {
+            if (cur_arg == "slab") {
+                granularity = Granularity::slab_granularity;
+            } else if (cur_arg == "object") {
+                granularity = Granularity::object_granularity;
+            } else {
+                common::error("Granularity should be slab or object");
+                std::exit(1);
+            }
+            break;
+        }
         default:
             common::error("Unknown option");
             std::exit(1);
@@ -196,7 +209,7 @@ void SafeConfig::check_options() {
     }
 
     if (granularity != Granularity::slab_granularity && granularity != Granularity::object_granularity) {
-        common::error("Granularity should be 1 or 2");
+        common::error("Granularity should be slab or object");
         std::exit(1);
     }
 }

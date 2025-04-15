@@ -7,7 +7,7 @@
 
 namespace mm {
 
-void *ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
+Object ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
     DEBUG_ASSERT(last_positions_[size_class].last_slab != nullptr, "No available slab");
     DEBUG_ASSERT(last_positions_[size_class].slot_idx != mm::size_map.get_object_num_per_slab(size_class) - 1
             || last_positions_[size_class].last_slab->get_next() != nullptr, "No available slot");
@@ -28,7 +28,7 @@ void *ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
     // Update slab metadata
     auto slab = last_positions_[size_class].last_slab->get_data();
     slab->mark_slot(last_positions_[size_class].slot_idx);
-    return ptr;
+    return {ptr, slab->lkey};
 }
 
 void *ThreadSlabCache::allocate_object_from_local(uint32_t size_class) {
@@ -39,10 +39,14 @@ void *ThreadSlabCache::allocate_object_from_local(uint32_t size_class) {
         return nullptr;
     }
 
-    return allocate_object_locally(size_class);
+    return allocate_object_locally(size_class).ptr;
 }
 
 void *ThreadSlabCache::allocate_object(uint32_t size_class) {
+    return allocate_object_with_lkey(size_class).ptr;
+}
+
+Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class) {
     // If no available slot, allocate new slabs from pageheap
     if (last_positions_[size_class].last_slab == nullptr
         || (last_positions_[size_class].slot_idx == mm::size_map.get_object_num_per_slab(size_class) - 1
@@ -91,7 +95,7 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
         memset(slabs, 0, sizeof(Slab*) * slab_need);
         pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
         if (got == 0) {
-            return nullptr;
+            return {nullptr, 0};
         }
 
         for (uint32_t i = 0; i < got; i++) {

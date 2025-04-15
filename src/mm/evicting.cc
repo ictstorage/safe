@@ -481,6 +481,9 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             safe::reverse_pointer_map.erase(obj_addr);
             pthread_spin_unlock(&safe::reverse_pointer_map_lock);
 
+            // Set remote slab bitmap
+            remote_slab->mark_slot(j);
+
             uint64_t r_pointer_content = 0;
             // Set the object slot to the slab id.
             r_pointer_content = safe::RemotablePointer::set_slab_id(r_pointer_content, r_slab_id);

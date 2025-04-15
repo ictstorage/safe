@@ -21,7 +21,7 @@ namespace safe {
 uint64_t RemotablePointer::address_prefix = 0;
 pthread_spinlock_t reverse_pointer_map_lock;
 std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
-Granularity granularity = slab_granularity;
+Granularity granularity_ = slab_granularity;
 
 // For object on remote node
 pthread_spinlock_t remote_reverse_pointer_map_lock;
@@ -112,6 +112,112 @@ bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_
         return true;
     }
     return false;
+}
+
+// Access remote object by fetching a single object
+void RemotablePointer::fetch_remote_object(uint64_t remote_slab_id, uint32_t offset,
+    std::chrono::high_resolution_clock::time_point start,
+    uint32_t remote_dereference_timeout) {
+        // Get slab metadata from slabid_to_slab_map
+    auto slab_remote = mm::find_slab(remote_slab_id);
+    if (slab_remote == nullptr) {
+        DEBUG_PANIC("Failed to find slab in slabid_to_slab_map");
+    }
+
+    // Wait slab status to be REMOTE
+    while(true) {
+        auto s = slab_remote->get_stat();
+        if (s == mm::SlabStatus::REMOTE) {
+            break;
+        }
+
+        if (check_timeout(start, remote_dereference_timeout)) {
+            common::info("Remote Dereference timeout, slab id: %lu", remote_slab_id);
+            DEBUG_PANIC("Remote Dereference timeout");
+            return;
+        }
+    }
+
+    // Allocate a new object in threadlocal cache
+    void *local_obj_addr = nullptr;
+    uint32_t local_object_lkey = 0;
+    while (!local_obj_addr) {
+        auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_);
+        local_obj_addr = obj_.ptr;
+        local_object_lkey = obj_.lkey;
+        if (local_obj_addr == nullptr) {
+            if (check_timeout(start, remote_dereference_timeout)) {
+                DEBUG_PANIC("Dereference timeout");
+                return;
+            }
+        }
+    }
+
+    // Start transferring object
+    int remote_node_id = slab_remote->get_node_id();
+    auto rc = net::tl_net_res->rcs[remote_node_id];
+    // Send rdma_read request to remote node
+    ibv_qp *qp = rc->get_qp();
+    ibv_sge sge;
+    memset(&sge, 0, sizeof(sge));
+    sge.addr = (uintptr_t)local_obj_addr;
+    sge.length = mm::size_map.class_to_size(size_class_);
+    sge.lkey = local_object_lkey;
+
+    ibv_send_wr wr;
+    memset(&wr, 0, sizeof(wr));
+    wr.sg_list = &sge;
+    wr.num_sge = 1;
+    wr.opcode = IBV_WR_RDMA_READ;
+    wr.send_flags = IBV_SEND_SIGNALED;
+    wr.wr.rdma.remote_addr = (uint64_t)slab_remote->get_start_addr() + offset * mm::size_map.class_to_size(size_class_);
+    wr.wr.rdma.rkey = slab_remote->rkey;
+    ibv_send_wr *bad_wr = nullptr;
+    if (ibv_post_send(qp, &wr, &bad_wr)) {
+        DEBUG_PANIC("Failed to post send request");
+    }
+
+    // Poll send cq for completion
+    ibv_wc wc;
+    int poll_result;
+    do {
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc);
+    } while (poll_result == 0);
+    if (poll_result < 0) {
+        DEBUG_PANIC("Failed to poll send cq");
+    }
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+
+    // Set new pointer
+    pthread_spin_lock(&remote_reverse_pointer_map_lock);
+    auto key = (remote_slab_id << 13) | offset;
+    remote_reverse_pointer_map.erase(key);
+    pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+    auto new_pointer_content = reinterpret_cast<uint64_t>(local_obj_addr) & address_mask;
+    new_pointer_content |= present_mask;
+    auto cur = pointer_.load();
+    if (cur & present_mask) {
+        DEBUG_PANIC("Pointer should not be present now");
+    }
+    auto res = cas_pointer(cur, new_pointer_content);
+    if (!res) {
+        common::error("Failed to set pointer content, cur: %lx, new: %lx", cur, new_pointer_content);
+        DEBUG_PANIC("Failed to set pointer content");
+    }
+    pthread_spin_lock(&reverse_pointer_map_lock);
+    reverse_pointer_map[local_obj_addr] = this;
+    pthread_spin_unlock(&reverse_pointer_map_lock);
+    // Set bitmap in slab metadata
+    slab_remote->clear_slot(offset);
+    // If slab empty, release remote slab
+    if (slab_remote->is_empty()) {
+        auto __slab = mm::find_slab_and_remove(remote_slab_id);
+        DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
+        mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+    }
 }
 
 // Access remote object by fetching whole slab
@@ -355,7 +461,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 }
                 fetch_remote_slab(slab_id, start, remote_dereference_timeout, breakdown);
                 #else
-            fetch_remote_slab(slab_id, start, remote_dereference_timeout);
+                fetch_remote_slab(slab_id, start, remote_dereference_timeout);
                 #endif
             } else {
                 uint32_t offset = get_object_slot(_rp);

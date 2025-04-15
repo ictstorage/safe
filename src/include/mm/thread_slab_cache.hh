@@ -13,6 +13,10 @@
 
 namespace mm {
 
+struct Object {
+    void *ptr;
+    uint32_t lkey;
+};
 
 // Thread safe slab cache for small objects
 class ThreadSlabCache {
@@ -67,6 +71,7 @@ public:
     // are reclaimed.
     // Need a timeout if call this function in a loop.
     void *allocate_object(uint32_t size_class);
+    Object allocate_object_with_lkey(uint32_t size_class);
 
     void *allocate_object_from_local(uint32_t size_class);
     void deallocate_object(uint32_t size_class, void *ptr);
@@ -92,7 +97,7 @@ private:
     std::vector<uint64_t> batch_end_time_;
 
     // Allocate object from thread slab cache only
-    void *allocate_object_locally(uint32_t size_class);
+    Object allocate_object_locally(uint32_t size_class);
 };
 
 } // namespace mm

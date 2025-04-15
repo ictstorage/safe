@@ -31,6 +31,15 @@ public:
         return bitmap_[index / 64] & (1ULL << (index % 64));
     }
 
+    bool if_all_bits_clear() {
+        for (int i = 0; i < size_ / 64 + 1; i++) {
+            if (bitmap_[i] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     std::string to_string() {
         std::string res;
         for (int i = 0; i < size_ / 64 + 1; i++) {

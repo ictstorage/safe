@@ -34,6 +34,7 @@ void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
 
     mm::global_slab_cache.set_min_evicting_size_class(config->min_evicting_size);
+    granularity_ = config->granularity;
 
     ec::ec_init();
 

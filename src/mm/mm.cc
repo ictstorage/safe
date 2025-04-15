@@ -50,6 +50,21 @@ Slab *find_slab_and_remove(uint64_t slab_id) {
     return slab;
 }
 
+// Find slab by slab_id
+Slab *find_slab(uint64_t slab_id) {
+    pthread_spin_lock(&slabid_to_slab_map_lock);
+    auto it = slabid_to_slab_map.find(slab_id);
+    if (it == slabid_to_slab_map.end()) {
+        // printf("find_slab_and_remove: slab_id: %lu, slab not found\n", slab_id);
+        pthread_spin_unlock(&slabid_to_slab_map_lock);
+        return nullptr;
+    }
+    auto slab = it->second;
+    // printf("find_slab_and_remove: slab_id: %lu, slab: %p\n", slab_id, slab);
+    pthread_spin_unlock(&slabid_to_slab_map_lock);
+    return slab;
+}
+
 uint64_t get_new_remote_slab_id() {
     return remote_slab_id_counter.fetch_add(1);
 }

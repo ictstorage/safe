@@ -26,6 +26,7 @@ extern thread_local ThreadSlabCache *l_thread_slab_cache;
 void add_slab_to_map(uint64_t slab_id, Slab *slab);
 // Find slab by slab_id and remove it from slabid_to_slab_map
 Slab *find_slab_and_remove(uint64_t slab_id);
+Slab *find_slab(uint64_t slab_id);
 void init_slab_map();
 uint64_t get_new_remote_slab_id();
 

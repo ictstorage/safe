@@ -129,6 +129,13 @@ public:
         return ret;
     }
 
+    bool is_empty() {
+        pthread_spin_lock(&bitmap_lock_);
+        bool ret = bitmap->if_all_bits_clear();
+        pthread_spin_unlock(&bitmap_lock_);
+        return ret;
+    }
+
     int get_node_id() const {
         return node_id_;
     }
