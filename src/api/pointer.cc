@@ -230,6 +230,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
                        std::chrono::high_resolution_clock::time_point start,
                        uint32_t remote_dereference_timeout) {
 #endif
+    auto cur = start;
     // Get slab metadata from slabid_to_slab_map
     auto slab_m = mm::find_slab_and_remove(remote_slab_id);
     if (slab_m == nullptr) {
@@ -250,7 +251,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 
         // ============================== Breakdown ==========================
         #if (BREAKDOWN_EXP)
-        auto cur = std::chrono::high_resolution_clock::now();
+        cur = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(cur - start);
         breakdown.wait_other_thread_fetch_slab += duration.count();
         #endif
@@ -287,9 +288,20 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
     mm::Slab *new_slab;
+    auto start_allocation_time = std::chrono::high_resolution_clock::now();
+    auto last_allocation_time = start_allocation_time;
     while (true) {
         new_slab = mm::l_pageheap->allocate_slab(slab_m->get_num_pages());
         if (new_slab != nullptr) {
+            //=============================== Breakdown ==========================
+            #if (BREAKDOWN_EXP)
+            cur = std::chrono::high_resolution_clock::now();
+            auto duration_wait = std::chrono::duration_cast<std::chrono::microseconds>(last_allocation_time - start_allocation_time);
+            auto duration_allocation = std::chrono::duration_cast<std::chrono::microseconds>(cur - last_allocation_time);
+            breakdown.wait_memory_free += duration_wait.count();
+            breakdown.slab_allocation += duration_allocation.count();
+            #endif
+            // ============================== Breakdown ==========================
             break;
         }
         if (check_timeout(start, remote_dereference_timeout)) {
@@ -298,14 +310,8 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             DEBUG_PANIC("Allocate slab too long in remote dereference");
             exit(1);
         }
+        last_allocation_time = std::chrono::high_resolution_clock::now();
     }
-    // ============================== Breakdown ==========================
-    #if (BREAKDOWN_EXP)
-    auto cur = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(cur - start);
-    breakdown.slab_allocation += duration.count();
-    #endif
-    // ============================== Breakdown ==========================
 
     new_slab->set_size_class(slab_m->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
@@ -354,8 +360,8 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     // ============================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
     auto cur2 = std::chrono::high_resolution_clock::now();
-    duration = std::chrono::duration_cast<std::chrono::microseconds>(cur2 - cur);
-    breakdown.slab_transfer += duration.count();
+    auto duration_transfer = std::chrono::duration_cast<std::chrono::microseconds>(cur2 - cur);
+    breakdown.slab_transfer += duration_transfer.count();
     #endif
     // ============================== Breakdown ==========================
 
@@ -408,8 +414,8 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     //=============================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
     auto cur3 = std::chrono::high_resolution_clock::now();
-    duration = std::chrono::duration_cast<std::chrono::microseconds>(cur3 - cur2);
-    breakdown.pointer_set_local += duration.count();
+    auto duration_pointer_set = std::chrono::duration_cast<std::chrono::microseconds>(cur3 - cur2);
+    breakdown.pointer_set_local += duration_pointer_set.count();
     #endif
     // ============================== Breakdown ==========================
 
@@ -421,7 +427,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     //================================ Breakdown ==========================
     #if (BREAKDOWN_EXP)
     auto cur4 = std::chrono::high_resolution_clock::now();
-    duration = std::chrono::duration_cast<std::chrono::microseconds>(cur4 - cur3);
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(cur4 - cur3);
     breakdown.release_resource += duration.count();
     #endif
     // ============================== Breakdown ==========================

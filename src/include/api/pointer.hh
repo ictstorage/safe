@@ -16,6 +16,7 @@ namespace safe {
 #if (BREAKDOWN_EXP)
 struct RemoteDereferenceBreakDown {
     uint32_t wait_other_thread_fetch_slab = 0;
+    uint32_t wait_memory_free = 0;
     uint32_t slab_allocation = 0;
     uint32_t slab_transfer = 0;
     uint32_t pointer_set_local = 0;
