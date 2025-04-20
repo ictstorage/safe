@@ -4,6 +4,7 @@
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
 #include "mm/sizemap.hh"
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +32,7 @@ std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
 #if (BREAKDOWN_EXP)
 pthread_spinlock_t remote_dereference_breakdown_lock;
 std::vector<RemoteDereferenceBreakDown> remote_dereference_breakdown;
+std::atomic<uint64_t> swap_in_data_amount{0};
 #endif
 
 volatile int eval = 0;
@@ -48,14 +50,14 @@ void dump_breakdown() {
     // Write breakdown data to file
     pthread_spin_lock(&remote_dereference_breakdown_lock);
     for (const auto &breakdown : remote_dereference_breakdown) {
-        fprintf(fp, "%u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab, 
-                breakdown.slab_allocation, breakdown.slab_transfer,
-                breakdown.pointer_set_local, breakdown.release_resource, breakdown.local_dereference, breakdown.total,
-                breakdown.size_class);
+        fprintf(fp, "%u %u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab,
+                breakdown.wait_memory_free, breakdown.slab_allocation, breakdown.slab_transfer,
+                breakdown.pointer_set_local, breakdown.release_resource, breakdown.local_dereference, breakdown.total, breakdown.size_class);
     }
     pthread_spin_unlock(&remote_dereference_breakdown_lock);
     fclose(fp);
     common::info("Dumped remote dereference breakdown");
+    common::info("Swap in data amount: %lu", swap_in_data_amount.load());
     exit(0);
 #endif
 }
@@ -276,6 +278,12 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         }
     }
 
+    // ==================== Breakdown ==========================
+    #if (BREAKDOWN_EXP)
+    swap_in_data_amount.fetch_add(slab_m->get_num_pages() * mm::page_size_);
+    #endif
+    // ==================== Breakdown ==========================
+
     // If not, start transferring slab
     int expected = 0;
     auto cas_res = slab_m->remote_access_count.compare_exchange_strong(expected, 1);
@@ -439,7 +447,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     // TODO: Why remote dereference time is so long?
     // Track all dereference time more than 5s, and find the root cause
     uint32_t remote_dereference_timeout = 10000000; // 2000 us
-    uint32_t max_snapshot_size_class = mm::size_map.get_size_class(4 * KiB) - 1;
+    uint32_t max_snapshot_size_class = mm::size_map.get_size_class(1 * KiB) - 1;
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     int try_count = 0;
