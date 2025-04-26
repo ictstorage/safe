@@ -9,73 +9,140 @@ def parse_args():
     parser.add_argument('input_file', type=str, help='Input trace file path')
     return parser.parse_args()
 
-def read_and_process_data(file_path):
+def read_final_1w_lines_and_process_data(file_path):
     # Dictionary to store data for each metric
-    data = defaultdict(list)
+    data_low = defaultdict(list)
+    data_high = defaultdict(list)
     
     with open(file_path, 'r') as f:
-        for line in f:
+        # Read the last 1w lines
+        lines = f.readlines()[-500000:]
+        for line in lines:
             values = [float(x) for x in line.strip().split(' ')]
             wait_time = values[0]
-            
             # Skip entries with non-zero wait time
             if wait_time != 0:
                 continue
-                
+            wait_free = values[1]
+            size_class = values[7]
             # Store metrics (excluding wait_time and total_time)
-            metrics = values[1:6]  # slab_alloc, slab_transfer, pointer_set, release_resource, local_dereference
-            
+            metrics = values[1:7]
+            # wait_memory_free, slab_alloc, slab_transfer, pointer_set, release_resource, local_dereference
             for i, metric in enumerate(metrics):
-                data[i].append(metric)
-    
-    return data
+                if wait_free == 0:
+                    data_low[i].append(metric)
+                else:
+                    data_high[i].append(metric)
+    return data_low, data_high
 
-def calculate_statistics(data):
-    stats = {}
-    for i in range(5):
-        stats[i] = {
-            'avg': np.mean(data[i]),
-            '90th': np.percentile(data[i], 90),
-            '95th': np.percentile(data[i], 95),
-            '99th': np.percentile(data[i], 99)
-        }
-    return stats
+def calculate_statistics(data_low, data_high):
+    # Print Every sub-step time for low and high memory load
+    print("Low Memory Load Breakdown number: ", len(data_low[0]))
+    print(f"Low Memory Load - Wait Memory Free: {np.mean(data_low[0]):.2f} ± {np.std(data_low[0]):.2f}")
+    print(f"Low Memory Load - Slab Alloc: {np.mean(data_low[1]):.2f} ± {np.std(data_low[1]):.2f}")
+    print(f"Low Memory Load - Slab Transfer: {np.mean(data_low[2]):.2f} ± {np.std(data_low[2]):.2f}")
+    print(f"Low Memory Load - Pointer Set: {np.mean(data_low[3]):.2f} ± {np.std(data_low[3]):.2f}")
+    print(f"Low Memory Load - Release Resource: {np.mean(data_low[4]):.2f} ± {np.std(data_low[4]):.2f}")
+    print(f"Low Memory Load - Local Dereference: {np.mean(data_low[5]):.2f} ± {np.std(data_low[5]):.2f}")
 
-def plot_breakdown(stats):
-    labels = ['Slab Alloc', 'Slab Transfer', 'Pointer Set', 'Release Resource', 'Local Deref']
-    colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd']
-    x_labels = ['Average', '90th', '95th', '99th']
+    print("High Memory Load Breakdown number: ", len(data_high[0]))
+    print(f"High Memory Load - Wait Memory Free: {np.mean(data_high[0]):.2f} ± {np.std(data_high[0]):.2f}")
+    print(f"High Memory Load - Slab Alloc: {np.mean(data_high[1]):.2f} ± {np.std(data_high[1]):.2f}")
+    print(f"High Memory Load - Slab Transfer: {np.mean(data_high[2]):.2f} ± {np.std(data_high[2]):.2f}")
+    print(f"High Memory Load - Pointer Set: {np.mean(data_high[3]):.2f} ± {np.std(data_high[3]):.2f}")
+    print(f"High Memory Load - Release Resource: {np.mean(data_high[4]):.2f} ± {np.std(data_high[4]):.2f}")
+    print(f"High Memory Load - Local Dereference: {np.mean(data_high[5]):.2f} ± {np.std(data_high[5]):.2f}")
+
+def plot_data(s_data_low, s_data_high, o_data_low, o_data_high):
+    # plt.rcParams['font.family'] = 'Times New Roman'
     
-    plt.figure(figsize=(12, 6))
-    x = np.arange(len(x_labels))
+    # 使用 gridspec 创建布局
+    fig = plt.figure(figsize=(15, 5))
+    gs = fig.add_gridspec(2, 1, height_ratios=[1, 1], hspace=0.5)
     
-    # Create arrays for stacking
-    bottoms = np.zeros(len(x_labels))
-    for i in range(5):
-        values = [stats[i]['avg'], stats[i]['90th'], stats[i]['95th'], stats[i]['99th']]
-        plt.bar(x, values, bottom=bottoms, label=labels[i], color=colors[i])
-        bottoms += values
+    ax1 = fig.add_subplot(gs[0])
+    ax2 = fig.add_subplot(gs[1])
     
-    plt.xlabel('Percentile')
-    plt.ylabel('Time (us)')
-    plt.title('Breakdown Analysis')
-    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
-    plt.xticks(x, x_labels)
-    plt.tight_layout()
-    plt.savefig('breakdown_stacked.pdf')
+    # Define steps and colors
+    steps = ['Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Pointer Set', 'Release Resource', 'Local Dereference']
+    colors = ['#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600']
+
+    # Create custom legend patches
+    legend_patches = [plt.Rectangle((0,0),1,1, facecolor=color) for color in colors]
+    fig.legend(legend_patches, steps, 
+              title='Steps',
+              bbox_to_anchor=(0.8, 0.81),
+              loc='center left',
+              ncol=1)
+
+    # Convert ns to μs
+    s_data_low = [[x / 1000 for x in s_data_low[i]] for i in range(6)]
+    s_data_high = [[x / 1000 for x in s_data_high[i]] for i in range(6)]
+    o_data_low = [[x / 1000 for x in o_data_low[i]] for i in range(6)]
+    o_data_high = [[x / 1000 for x in o_data_high[i]] for i in range(6)]
+
+    # Low memory load plot
+    s_means_low = [np.mean(s_data_low[i]) for i in range(1, 6)]
+    o_means_low = [np.mean(o_data_low[i]) for i in range(1, 6)]
+    s_cumsum_low = np.cumsum([0] + s_means_low)[:-1]
+    o_cumsum_low = np.cumsum([0] + o_means_low)[:-1]
+    
+    # Plot two bars for low memory load
+    y_positions = [0.2, 0.4]  # Positions for the two bars
+    for i, (mean, left) in enumerate(zip(s_means_low, s_cumsum_low)):
+        ax1.barh(y_positions[0], mean, height=0.15, left=left, color=colors[i+1])
+    for i, (mean, left) in enumerate(zip(o_means_low, o_cumsum_low)):
+        ax1.barh(y_positions[1], mean, height=0.15, left=left, color=colors[i+1])
+
+    ax1.set_title('Swap-in Breakdown (Low Memory Usage)')
+    ax1.set_xlabel('Time (μs)')
+    ax1.set_xlim(0, 900)
+    ax1.set_yticks(y_positions)
+    ax1.set_yticklabels(['Slab', 'Object'])
+
+    # High memory load plot
+    s_means_high = [np.mean(s_data_high[i]) for i in range(6)]
+    o_means_high = [np.mean(o_data_high[i]) for i in range(6)]
+    s_cumsum_high = np.cumsum([0] + s_means_high)[:-1]
+    o_cumsum_high = np.cumsum([0] + o_means_high)[:-1]
+    
+    # Plot two bars for high memory load
+    y_positions = [0.2, 0.4]  # Positions for the two bars
+    for i, (mean, left) in enumerate(zip(s_means_high, s_cumsum_high)):
+        ax2.barh(y_positions[0], mean, height=0.15, left=left, color=colors[i])
+    for i, (mean, left) in enumerate(zip(o_means_high, o_cumsum_high)):
+        ax2.barh(y_positions[1], mean, height=0.15, left=left, color=colors[i])
+
+    ax2.set_title('Swap-in Breakdown (High Memory Usage)')
+    ax2.set_xlabel('Time (μs)')
+    ax2.set_xlim(0, 900)
+    ax2.set_yticks(y_positions)
+    ax2.set_yticklabels(['Slab', 'Object'])
+
+    # Adjust layout to prevent overlapping
+    plt.subplots_adjust(right=0.8)
+    
+    # Save the figure with high DPI
+    plt.savefig('breakdown_analysis.pdf', dpi=300, bbox_inches='tight')
+    plt.savefig('breakdown_analysis.png', dpi=300, bbox_inches='tight')
     plt.close()
 
 def main():
-    args = parse_args()
+    parser = argparse.ArgumentParser(description='Generate breakdown analysis plots')
+    parser.add_argument('slab_file', type=str, help='Input trace file path for slab test')
+    parser.add_argument('object_file', type=str, help='Input trace file path for object test')
+    args = parser.parse_args()
     
-    # Read and process data
-    data = read_and_process_data(args.input_file)
+    # Read final 1w lines for swap-in while memory load is high
+    slab_data_low, slab_data_high = read_final_1w_lines_and_process_data(args.slab_file)
+    object_data_low, object_data_high = read_final_1w_lines_and_process_data(args.object_file)
     
     # Calculate statistics
-    stats = calculate_statistics(data)
-    
-    # Plot combined breakdown
-    plot_breakdown(stats)
+    calculate_statistics(slab_data_low, slab_data_high)
+    calculate_statistics(object_data_low, object_data_high)
+
+    # Plot data
+    plot_data(slab_data_low, slab_data_high, object_data_low, object_data_high)
 
 if __name__ == "__main__":
     main()

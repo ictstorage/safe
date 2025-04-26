@@ -117,11 +117,28 @@ public:
         return size_class_;
     }
 
+    #if (BREAKDOWN_EXP)
+        void swap_out_object_record() {
+            if_swapped_in = false;
+            swap_in_slab_id = 0xFFFFFFFFULL;
+            if_accessed_after_swap_in = false;
+        }
+    #endif
+
 private:
     std::atomic<uint64_t> pointer_;
     // Should get from slab metadata, store in here for simplicity.
     uint32_t size_class_;
     // Free object by deconstructing RemotablePointer.
+    #if (BREAKDOWN_EXP)
+        bool if_swapped_in = false;
+        uint64_t swap_in_slab_id = 0xFFFFFFFFULL;
+        bool if_accessed_after_swap_in = false;
+
+        // Used for statistics
+        void swap_in_object_record(uint64_t slab_id);
+        void access_swap_in_object_record(uint32_t access_latency);
+    #endif
     void free();
 #if (BREAKDOWN_EXP)
     void fetch_remote_slab(uint64_t remote_slab_id,
@@ -132,9 +149,16 @@ private:
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
 #endif
+
+#if (BREAKDOWN_EXP)
+    void fetch_remote_object(uint64_t remote_slab_id, uint32_t offset,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
+#else
     void fetch_remote_object(uint64_t remote_slab_id, uint32_t offset,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
+#endif
 
 };
 

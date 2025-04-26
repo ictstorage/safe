@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
             // Calculate the dereference bandwidth
             auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
             common::info("Dereference throughput: %f kops", bandwidth);
-            if (duration.count() > 60 * 1000) { // 2 minutes
+            if (duration.count() > 120 * 1000) { // 2 minutes
                 safe::dump_breakdown();
             }
             if (duration.count() > 600 * 1000) {

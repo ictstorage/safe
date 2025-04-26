@@ -497,6 +497,9 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
                 pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
                 continue;
             }
+            #if (BREAKDOWN_EXP)
+                rp->swap_out_object_record();
+            #endif
         }
     }
 

@@ -24,5 +24,10 @@ def write_chunked(**cmd):
         sys.stdout.flush()
         cmd.clear()
 
+def show_pic(filename):
+    with open(filename, 'rb') as f:
+        data = f.read()
+    write_chunked(a='T', f=100, data=data)
+
 with open(sys.argv[-1], 'rb') as f:
     write_chunked(a='T', f=100, data=f.read())
