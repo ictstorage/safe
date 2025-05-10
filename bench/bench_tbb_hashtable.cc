@@ -7,75 +7,43 @@
 #include <numeric>
 #include "algorithm"
 #include <ostream>
-#include <tbb/concurrent_unordered_map.h>
 #include <iostream>
 #include <thread>
 #include <vector>
+#include "common/concurrent_map.hh"
 
-struct MapValue {
-    uint64_t value;
-    std::atomic<bool> is_valid;
-};
 
-class ConcurrentMapExample {
-private:
-    using CocurrentMap = tbb::concurrent_unordered_map<uint64_t, MapValue *>;
-
-public:
-    CocurrentMap c_map;
-    void init() {
-        //. c_map.rehash(10000000);
-    }
-
-    void insert(uint64_t key, uint64_t value) {
-        MapValue *v = new MapValue;
-        v->value = value; v->is_valid = true;
-        c_map.emplace(key, v);
-    }
-
-    uint64_t find_and_remove(uint64_t key) {
-        auto it = c_map.find(key);
-        if (it != c_map.end()) {
-            uint64_t value = it->second->value;
-            if (it->second->is_valid.exchange(false)) {
-                return value;
-            }
-        }
-
-        return 0;
-    }
-};
 
 std::mutex mtx;
 std::vector<int> lats_insert;
 std::vector<int> lats_find;
 
 void test_concurrent_map() {
-    ConcurrentMapExample map;
-    map.init();
-    const int num_threads = 1;
+    common::ConcurrentMap<uint64_t, uint64_t> map;
+    const int num_threads = 32;
     std::vector<std::thread> threads;
 
     for (int i = 0; i < num_threads; ++i) {
         threads.emplace_back([&map, i]() {
             std::vector<int> local_lats_insert;
             std::vector<int> local_lats_find;
-            map.insert(0, 121);
-            for (int j = 0; j < 10000; ++j) {
+            for (int j = 0; j < 2750720; ++j) {
                 auto start_loop = std::chrono::high_resolution_clock::now();
-                while (true) {
-                    auto end_loop = std::chrono::high_resolution_clock::now();
-                    auto elapsed_us = std::chrono::duration_cast<std::chrono::nanoseconds>(end_loop - start_loop).count();
-                    if (elapsed_us > 10000) {
-                        break;
-                    }
-                }
-                uint64_t key = i * 10000 + j;
-                uint64_t value = i * 1000000 + j;
+                // while (true) {
+                //     auto end_loop = std::chrono::high_resolution_clock::now();
+                //     auto elapsed_us = std::chrono::duration_cast<std::chrono::nanoseconds>(end_loop - start_loop).count();
+                //     if (elapsed_us > 10000) {
+                //         break;
+                //     }
+                // }
+                uint64_t key = i * 10000000 + (j % 10000000);
+                uint64_t value = 123;
                 auto start = std::chrono::high_resolution_clock::now();
                 map.insert(key, value);
                 auto end_insert = std::chrono::high_resolution_clock::now();
-                auto x = map.find_and_remove(key);
+                uint64_t value_get = 0;
+                auto x = map.find(key, value_get);
+                map.remove(key);
                 auto end_find = std::chrono::high_resolution_clock::now();
 
                 if (x == 0) {
