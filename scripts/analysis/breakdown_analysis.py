@@ -13,6 +13,7 @@ def read_final_1w_lines_and_process_data(file_path):
     # Dictionary to store data for each metric
     data_low = defaultdict(list)
     data_high = defaultdict(list)
+    data_avg = defaultdict(list)
     
     with open(file_path, 'r') as f:
         # Read the last 1w lines
@@ -33,7 +34,8 @@ def read_final_1w_lines_and_process_data(file_path):
                     data_low[i].append(metric)
                 else:
                     data_high[i].append(metric)
-    return data_low, data_high
+                data_avg[i].append(metric)
+    return data_low, data_high, data_avg
 
 def calculate_statistics(data_low, data_high):
     # Print Every sub-step time for low and high memory load
@@ -53,7 +55,7 @@ def calculate_statistics(data_low, data_high):
     print(f"High Memory Load - Release Resource: {np.mean(data_high[4]):.2f} ± {np.std(data_high[4]):.2f}")
     print(f"High Memory Load - Local Dereference: {np.mean(data_high[5]):.2f} ± {np.std(data_high[5]):.2f}")
 
-def plot_data(s_data_low, s_data_high, o_data_low, o_data_high):
+def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_data_avg):
     # plt.rcParams['font.family'] = 'Times New Roman'
     
     # 使用 gridspec 创建布局
@@ -80,6 +82,8 @@ def plot_data(s_data_low, s_data_high, o_data_low, o_data_high):
     s_data_high = [[x / 1000 for x in s_data_high[i]] for i in range(6)]
     o_data_low = [[x / 1000 for x in o_data_low[i]] for i in range(6)]
     o_data_high = [[x / 1000 for x in o_data_high[i]] for i in range(6)]
+    o_data_avg = [[x / 1000 for x in o_data_avg[i]] for i in range(6)]
+    s_data_avg = [[x / 1000 for x in s_data_avg[i]] for i in range(6)]
 
     # Low memory load plot
     s_means_low = [np.mean(s_data_low[i]) for i in range(1, 6)]
@@ -96,26 +100,47 @@ def plot_data(s_data_low, s_data_high, o_data_low, o_data_high):
 
     ax1.set_title('Swap-in Breakdown (Low Memory Usage)')
     ax1.set_xlabel('Time (μs)')
-    ax1.set_xlim(0, 900)
+    ax1.set_xlim(0, 50)
+    ax1.set_xticks(np.arange(0, 50, 5))  # 从0到1100，步长为50
     ax1.set_yticks(y_positions)
     ax1.set_yticklabels(['Slab', 'Object'])
 
-    # High memory load plot
-    s_means_high = [np.mean(s_data_high[i]) for i in range(6)]
-    o_means_high = [np.mean(o_data_high[i]) for i in range(6)]
-    s_cumsum_high = np.cumsum([0] + s_means_high)[:-1]
-    o_cumsum_high = np.cumsum([0] + o_means_high)[:-1]
+    # # High memory load plot
+    # s_means_high = [np.mean(s_data_high[i]) for i in range(6)]
+    # o_means_high = [np.mean(o_data_high[i]) for i in range(6)]
+    # s_cumsum_high = np.cumsum([0] + s_means_high)[:-1]
+    # o_cumsum_high = np.cumsum([0] + o_means_high)[:-1]
     
-    # Plot two bars for high memory load
+    # # Plot two bars for high memory load
+    # y_positions = [0.2, 0.4]  # Positions for the two bars
+    # for i, (mean, left) in enumerate(zip(s_means_high, s_cumsum_high)):
+    #     ax2.barh(y_positions[0], mean, height=0.15, left=left, color=colors[i])
+    # for i, (mean, left) in enumerate(zip(o_means_high, o_cumsum_high)):
+    #     ax2.barh(y_positions[1], mean, height=0.15, left=left, color=colors[i])
+
+    # ax2.set_title('Swap-in Breakdown (High Memory Usage)')
+    # ax2.set_xlabel('Time (μs)')
+    # ax2.set_xlim(0, 1600)
+    # ax2.set_xticks(np.arange(0, 1600, 200))  # 从0到1100，步长为50
+    # ax2.set_yticks(y_positions)
+    # ax2.set_yticklabels(['Slab', 'Object'])
+
+    # AVG memory load plot
+    s_means_avg = [np.mean(s_data_avg[i]) for i in range(6)]
+    o_means_avg = [np.mean(o_data_avg[i]) for i in range(6)]
+    s_cumsum_avg = np.cumsum([0] + s_means_avg)[:-1]
+    o_cumsum_avg = np.cumsum([0] + o_means_avg)[:-1]
+    
     y_positions = [0.2, 0.4]  # Positions for the two bars
-    for i, (mean, left) in enumerate(zip(s_means_high, s_cumsum_high)):
+    for i, (mean, left) in enumerate(zip(s_means_avg, s_cumsum_avg)):
         ax2.barh(y_positions[0], mean, height=0.15, left=left, color=colors[i])
-    for i, (mean, left) in enumerate(zip(o_means_high, o_cumsum_high)):
+    for i, (mean, left) in enumerate(zip(o_means_avg, o_cumsum_avg)):
         ax2.barh(y_positions[1], mean, height=0.15, left=left, color=colors[i])
 
-    ax2.set_title('Swap-in Breakdown (High Memory Usage)')
+    ax2.set_title('Swap-in Breakdown (Average)')
     ax2.set_xlabel('Time (μs)')
-    ax2.set_xlim(0, 900)
+    ax2.set_xlim(0, 800)
+    ax2.set_xticks(np.arange(0, 800, 100))  # 从0到1100，步长为50
     ax2.set_yticks(y_positions)
     ax2.set_yticklabels(['Slab', 'Object'])
 
@@ -134,15 +159,15 @@ def main():
     args = parser.parse_args()
     
     # Read final 1w lines for swap-in while memory load is high
-    slab_data_low, slab_data_high = read_final_1w_lines_and_process_data(args.slab_file)
-    object_data_low, object_data_high = read_final_1w_lines_and_process_data(args.object_file)
+    slab_data_low, slab_data_high, slab_data_avg = read_final_1w_lines_and_process_data(args.slab_file)
+    object_data_low, object_data_high, object_data_avg = read_final_1w_lines_and_process_data(args.object_file)
     
     # Calculate statistics
     calculate_statistics(slab_data_low, slab_data_high)
     calculate_statistics(object_data_low, object_data_high)
 
     # Plot data
-    plot_data(slab_data_low, slab_data_high, object_data_low, object_data_high)
+    plot_data(slab_data_low, slab_data_high, slab_data_avg, object_data_low, object_data_high, object_data_avg)
 
 if __name__ == "__main__":
     main()

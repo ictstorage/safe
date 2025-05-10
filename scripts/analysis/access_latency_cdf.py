@@ -9,6 +9,7 @@ def read_files(file1_path, file2_path):
     swap_in_amout = 0
     accessed_amount = 0
     access_latency_list = []
+    tmp = 0
     with open(file1_path, 'r') as file1:
         for line in file1:
             if line.startswith("#"):
@@ -18,6 +19,8 @@ def read_files(file1_path, file2_path):
                 continue
             slab_id, slab_size, accessed_size, access_latency = map(int, parts)
             if (access_latency == 0):
+                continue
+            if (access_latency <= 8000):
                 continue
             swap_in_amout += slab_size
             accessed_amount += accessed_size
@@ -44,14 +47,14 @@ def read_files(file1_path, file2_path):
     # Remove the largest 1% from access_latency_list
     access_latency_list.sort()
     n = len(access_latency_list)
-    threshold = int(n * 0.02)
-    access_latency_list = access_latency_list[:-threshold]
+    # threshold = int(n * 0.02)
+    # access_latency_list = access_latency_list[:-threshold]
     print(f"Access latency list size: {len(access_latency_list)}")
     # Remove the largest 1% from accumulated_access_latency_list
     accumulated_access_latency_list.sort()
     n = len(accumulated_access_latency_list)
-    threshold = int(n * 0.02)
-    accumulated_access_latency_list = accumulated_access_latency_list[:-threshold]
+    # threshold = int(n * 0.02)
+    # accumulated_access_latency_list = accumulated_access_latency_list[:-threshold]
     print(f"Accumulated access latency list size: {len(accumulated_access_latency_list)}")
 
     # Convert numbers from nano to microseconds
@@ -73,8 +76,8 @@ def plot_cdf(data1, data2):
     plt.figure(figsize=(10, 6))
     
     # Plot the CDFs with log scale on x-axis
-    plt.semilogx(data1_sorted, cdf1, label='Slab Access Latency')
-    plt.semilogx(data2_sorted, cdf2, label='Object Access Latency')
+    plt.semilogx(data1_sorted, cdf1, label='Access Latency (Swap In Slab)')
+    plt.semilogx(data2_sorted, cdf2, label='Accumulated Access Latency (Swap In Object)')
     
     plt.xlabel('Access Latency (μs)')
     plt.ylabel('CDF')

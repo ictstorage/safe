@@ -14,3 +14,5 @@ core*
 size_map.txt
 exp.txt
 data/
+remote_dereference_breakdown*
+slab_access*
