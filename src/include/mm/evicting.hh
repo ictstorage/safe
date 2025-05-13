@@ -29,7 +29,6 @@ public:
 
 private:
     int evicting_one_size_class(int size_class);
-    void evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_slab_id);
     // Evict k cold slabs and encode them
     void evict_cold_slabs_set(Slab **slab, Slab **remote_slab, uint64_t *remote_slab_id);
 
@@ -41,7 +40,9 @@ private:
     Slab *parity_slabs[ec::ec_p]; // Allocate parity slabs while initializing
 
 };
-
+#define BREAKDOWN_EVICTING 0
+void global_init_evicting(int thread_num);
+void dump_evicting_breakdown();
 } // namespace mm
 
 #endif // MM_EVICTING_HH

@@ -1,7 +1,9 @@
 #ifndef PAGEHEAP_HH
 #define PAGEHEAP_HH
 
+#include <atomic>
 #include <infiniband/verbs.h>
+#include <mutex>
 #include <pthread.h>
 #include <set>
 #include <cstdint>
@@ -25,6 +27,12 @@ struct PageHeapStat {
     uint64_t max_pages_usage;
 };
 
+#define BREAKDOWN_RELEASE_SLAB 0
+#if (BREAKDOWN_RELEASE_SLAB)
+    extern uint64_t batch_alloc_slab_failed_times;
+    extern uint64_t batch_alloc_slab_success_times;
+#endif
+
 class PageHeap {
 public:
     PageHeap(uint64_t max_pages_usage, uint32_t max_small_slab_pages, uint32_t least_mmap_pages, bool local_only = false, int node_id = -1)
@@ -33,7 +41,7 @@ public:
         free_pages_(0), pagemap(first_level_bit, second_level_bit, search_mem_limit_for_merge / mm::page_size_), free_small_slab_lists(max_small_slab_pages_),
         local_only(local_only), node_id_(node_id)
         {
-            used_pages_ = 0;
+            used_pages_.store(0);
             pthread_spin_init(&pageheap_lock, PTHREAD_PROCESS_PRIVATE);
             mmapped_area_ = new std::unordered_map<uint64_t, uint64_t>();
             mrs.clear();
@@ -44,13 +52,22 @@ public:
             free_large_slab_set.clear();
         }
     ~PageHeap() {
-        pthread_spin_destroy(&pageheap_lock);
+        // pthread_spin_destroy(&pageheap_lock);
         delete mmapped_area_;
         for (auto mr : mrs) {
             ibv_dereg_mr(mr);
         }
     }
     DISALLOW_COPY_AND_MOVE(PageHeap);
+
+    void print_breakdown() {
+        #if (BREAKDOWN_RELEASE_SLAB)
+            pthread_spin_lock(&pageheap_lock);
+            common::info("Batch alloc slab failed times: %ld", batch_alloc_slab_failed_times);
+            common::info("Batch alloc slab success times: %ld", batch_alloc_slab_success_times);
+            pthread_spin_unlock(&pageheap_lock);
+        #endif
+    }
 
     void print_pageheap_slab_num() {
         pthread_spin_lock(&pageheap_lock);
@@ -60,7 +77,7 @@ public:
             }
         }
         common::info("Free large slab num: %d", free_large_slab_num);
-        common::info("Free pages: %ld, Used pages: %ld", free_pages_, used_pages_);
+        common::info("Free pages: %ld, Used pages: %ld", free_pages_.load(), used_pages_.load());
         pthread_spin_unlock(&pageheap_lock);
     }
 
@@ -91,24 +108,20 @@ public:
         pthread_spin_lock(&pageheap_lock);
         PageHeapStat stat;
         stat.free_pages = free_pages_;
-        stat.used_pages = used_pages_;
+        stat.used_pages = used_pages_.load();
         stat.mmapped_pages = mmapped_pages_;
         stat.max_pages_usage = max_pages_usage_;
         pthread_spin_unlock(&pageheap_lock);
         return stat;
     }
 
-    uint64_t get_free_page_num() {
-        pthread_spin_lock(&pageheap_lock);
-        auto r = free_pages_;
-        pthread_spin_unlock(&pageheap_lock);
-        return r;
+    inline uint64_t get_free_page_num() {
+        return free_pages_.load();
     }
 
     double get_used_page_ratio() {
-        pthread_spin_lock(&pageheap_lock);
-        double r = static_cast<double>(used_pages_) / static_cast<double>(max_pages_usage_);
-        pthread_spin_unlock(&pageheap_lock);
+        auto u = used_pages_.load();
+        double r = static_cast<double>(u) / static_cast<double>(max_pages_usage_);
         return r;
     }
 
@@ -123,8 +136,8 @@ private:
 
     std::vector<common::LinkedList<Slab *>> free_small_slab_lists;
     std::vector<int> free_small_slab_nums;
-    uint64_t free_pages_; // pages available for slab allocation
-    uint64_t used_pages_;
+    std::atomic<uint64_t> free_pages_; // pages available for slab allocation
+    std::atomic<uint64_t> used_pages_;
     uint64_t mmapped_pages_; // pages mmapped from system
     std::set<Slab *, SlabComparatorWithSize> free_large_slab_set;
     int free_large_slab_num;

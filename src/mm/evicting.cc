@@ -9,6 +9,7 @@
 #include "mm/slab.hh"
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -23,11 +24,117 @@
 
 namespace mm {
 
+#if (BREAKDOWN_EVICTING)
+    struct EvictingTimeCosumption {
+        uint64_t wait_filtering = 0;
+        uint64_t evicting_cold_slabs = 0;
+        uint64_t evicting_non_cold_slabs = 0;
+    };
+    std::vector<EvictingTimeCosumption> evicting_time_consumptions_per_thread;
+
+    struct EvictingSlabsBreakdown {
+        uint64_t get_evicting_slab = 0;
+        uint64_t allocate_remote_slab = 0;
+        uint64_t set_pointer_evicting = 0;
+        uint64_t send_data_reqs = 0;
+        uint64_t do_ec = 0;
+        uint64_t wait_data_reqs = 0;
+        uint64_t transfer_parity = 0;
+        uint64_t set_pointer_remote = 0;
+        uint64_t release_local_slab = 0;
+    };
+    std::vector<EvictingSlabsBreakdown>* evicting_slabs_breakdown_per_thread;
+    thread_local EvictingSlabsBreakdown cur_breakdown;
+
+    volatile int evicting_breakdown_stop__ = 0;
+    std::atomic<int> evicting_breakdown_thread_id_getter{0};
+    thread_local int evicting_breakdown_thread_id = -1;
+    int evicting_breakdown_thread_num;
+#endif
+
+void global_init_evicting(int thread_num) {
+    #if (BREAKDOWN_EVICTING)
+        #if (BREAKDOWN_EXP)
+            DEBUG_PANIC("Turn off BREAKDOWN_EXP if you want to use BREAKDOWN_EVICTING");
+        #endif
+        evicting_breakdown_thread_num = thread_num;
+        evicting_time_consumptions_per_thread.resize(thread_num);
+        // Memset to 0
+        for (int i = 0; i < thread_num; i++) {
+            auto &time_consumption = evicting_time_consumptions_per_thread[i];
+            memset(&time_consumption, 0, sizeof(EvictingTimeCosumption));
+        }
+        evicting_slabs_breakdown_per_thread = new std::vector<EvictingSlabsBreakdown>[thread_num];
+    #endif
+}
+
+void thread_init_evicting() {
+    #if (BREAKDOWN_EVICTING)
+        evicting_breakdown_thread_id = evicting_breakdown_thread_id_getter.fetch_add(1);
+    #endif
+}
+
+void dump_evicting_breakdown() {
+    #if (BREAKDOWN_EVICTING)
+        evicting_breakdown_stop__ = 1;
+        usleep(1000 * 1000);
+        // Add up evicting time consumption
+        EvictingTimeCosumption total_time_consumption;
+        for (int i = 0; i < evicting_breakdown_thread_num; i++) {
+            auto &time_consumption = evicting_time_consumptions_per_thread[i];
+            total_time_consumption.wait_filtering += time_consumption.wait_filtering;
+            total_time_consumption.evicting_cold_slabs += time_consumption.evicting_cold_slabs;
+            total_time_consumption.evicting_non_cold_slabs += time_consumption.evicting_non_cold_slabs;
+        }
+        common::info("Evicting time consumption: wait_filtering: %lu, evicting_cold_slabs: %lu, evicting_non_cold_slabs: %lu",
+            total_time_consumption.wait_filtering, total_time_consumption.evicting_cold_slabs, total_time_consumption.evicting_non_cold_slabs);
+        // Open file for writing
+        common::info("Dumping evicting breakdown");
+        FILE *fp = fopen("evicting_breakdown.txt", "w");
+        if (fp == nullptr) {
+            common::error("Failed to open file for writing");
+            return;
+        }
+
+        // Write breakdown data to file
+        int line_total = 0;
+        int line_written = 0;
+        for (int i = 0; i < evicting_breakdown_thread_num; i++) {
+            line_total += evicting_slabs_breakdown_per_thread[i].size();
+        }
+        for (int i = 0;; i ++) {
+            auto done = 0;
+            for (int j = 0; j < evicting_breakdown_thread_num; j++) {
+                if (i >= evicting_slabs_breakdown_per_thread[j].size()) {
+                    done ++;
+                    continue;
+                }
+                auto breakdown = evicting_slabs_breakdown_per_thread[j][i];
+                fprintf(fp, "%lu %lu %lu %lu %lu %lu %lu %lu %lu\n", breakdown.get_evicting_slab,
+                    breakdown.allocate_remote_slab, breakdown.set_pointer_evicting, breakdown.send_data_reqs,
+                    breakdown.do_ec, breakdown.wait_data_reqs, breakdown.transfer_parity, breakdown.set_pointer_remote,
+                    breakdown.release_local_slab);
+                line_written ++;
+                if (line_written % 100000 == 0) {
+                    common::info("Dumping evicting breakdown, %d/%d", line_written, line_total);
+                }
+            }
+            if (done == evicting_breakdown_thread_num) {
+                break;
+            }
+        }
+        fclose(fp);
+        common::info("Dumped evicting breakdown");
+        exit(0);
+    #endif
+}
+
 thread_local Evicting *evicting_instance = nullptr;
 volatile int evicting_termination = 0;
 
 void Evicting::evicting_execute(int min_evicting_size) {
-    safe::safe_mutator_register();
+    safe::safe_mutator_register(1);
+    thread_init_evicting();
     int max_batch_num_ = 256;
     int min_evicting_size_class = size_map.get_size_class(min_evicting_size);
     evicting_instance = new Evicting(max_batch_num_);
@@ -42,6 +149,9 @@ void Evicting::evicting_execute(int min_evicting_size) {
     }
 
     while (!evicting_termination) {
+        #if (BREAKDOWN_EVICTING)
+            auto start_loop= std::chrono::high_resolution_clock::now();
+        #endif
         // Iterate all size classes from large to small
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
         if (used_page_ratio < 0.7) {
@@ -59,10 +169,29 @@ void Evicting::evicting_execute(int min_evicting_size) {
                 return;
             }
         }
+        #if (BREAKDOWN_EVICTING)
+            auto end_evicting_cold_slabs= std::chrono::high_resolution_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_evicting_cold_slabs - start_loop);
+            auto &time_consumption = evicting_time_consumptions_per_thread[evicting_breakdown_thread_id];
+            if (evicted_pages_amount > 0) {
+                time_consumption.evicting_cold_slabs += duration.count();
+            } else {
+                time_consumption.wait_filtering += duration.count();
+            }
+        #endif
         used_page_ratio = l_pageheap->get_used_page_ratio();
         if (evicted_pages_amount < (1 * MiB / page_size_) && used_page_ratio > 0.95) {
             // Start evicting non-cold slabs
+            #if (BREAKDOWN_EVICTING)
+                auto start_evicting_non_cold_slabs= std::chrono::high_resolution_clock::now();
+            #endif
             evicting_instance->evict_non_cold_slabs(min_evicting_size_class);
+            #if (BREAKDOWN_EVICTING)
+                auto end_evicting_non_cold_slabs= std::chrono::high_resolution_clock::now();
+                auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_evicting_non_cold_slabs - start_loop);
+                auto &time_consumption = evicting_time_consumptions_per_thread[evicting_breakdown_thread_id];
+                time_consumption.evicting_non_cold_slabs += duration.count();
+            #endif
         }
     }
     safe::safe_mutator_unregister();
@@ -238,11 +367,22 @@ int Evicting::evicting_one_size_class(int size_class) {
     // Find one cold slab from the global slab list
     int evcited = 0;
     while (!evicting_termination) {
+        #if (BREAKDOWN_EVICTING)
+            // memset cur_breakdown to 0
+            memset(&cur_breakdown, 0, sizeof(EvictingSlabsBreakdown));
+            auto start_evict = std::chrono::high_resolution_clock::now();
+        #endif
         int batch_num = ec::ec_k;
         auto res = global_slab_cache.batch_remove_tail_cold_small_object_slab(size_class, batch_num, cold_slabs_batch);
         if (!res) {
             break;
         }
+
+        #if (BREAKDOWN_EVICTING)
+            auto cur1 = std::chrono::high_resolution_clock::now();
+            auto get_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(cur1 - start_evict);
+            cur_breakdown.get_evicting_slab = get_slab.count();
+        #endif
 
         Slab *slabs[ec::ec_m];
         Slab *remote_slabs[ec::ec_m];
@@ -271,9 +411,18 @@ int Evicting::evicting_one_size_class(int size_class) {
             remote_slabs[i] = remote_slab;
             remote_slab_id[i] = r_slab_id;
         }
+
+        #if (BREAKDOWN_EVICTING)
+            auto cur2 = std::chrono::high_resolution_clock::now();
+            auto allocate_remote_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(cur2 - cur1);
+            cur_breakdown.allocate_remote_slab = allocate_remote_slab.count();
+        #endif
         DEBUG_ASSERT(remote_slabs[0], "Remote slab should not be null");
         // Evict cold slabs to remote node
         evict_cold_slabs_set(slabs, remote_slabs, remote_slab_id);
+        #if (BREAKDOWN_EVICTING)
+            auto cur3 = std::chrono::high_resolution_clock::now();
+        #endif
         // Update the slab status
         for (int i = 0; i < ec::ec_k; i++) {
             auto slab = cold_slabs_batch[i];
@@ -286,6 +435,12 @@ int Evicting::evicting_one_size_class(int size_class) {
             auto remote_slab = remote_slabs[i];
             remote_slab->set_stat(SlabStatus::PARITY);
         }
+        #if (BREAKDOWN_EVICTING)
+            auto cur4 = std::chrono::high_resolution_clock::now();
+            auto release_local = std::chrono::duration_cast<std::chrono::nanoseconds>(cur4 - cur3);
+            cur_breakdown.release_local_slab= release_local.count();
+            evicting_slabs_breakdown_per_thread[evicting_breakdown_thread_id].push_back(cur_breakdown);
+        #endif
         evcited += ec::ec_k * page_num;
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
         if (used_page_ratio < 0.8) {
@@ -296,6 +451,9 @@ int Evicting::evicting_one_size_class(int size_class) {
 }
 
 void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t *remote_slab_id) {
+    #if (BREAKDOWN_EVICTING)
+        auto start_evicting_cold_slabs = std::chrono::high_resolution_clock::now();
+    #endif
     // Set E bit to slabs
     auto slab_num = ec::ec_k;
     auto size_class = slabs[0]->get_size_class();
@@ -308,26 +466,41 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
     for (int i = 0; i < slab_num; i++) {
         auto slab = slabs[i];
         for (int j = 0; j < object_num; j++) {
-            // Get RemotablePointer from reverse_pointer_map
-            pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + j * size_map.class_to_size(size_class));
-            auto it = safe::reverse_pointer_map.find(obj_addr);
-            if (it == safe::reverse_pointer_map.end()) {
-                if (slab->test_slot(j) == 0) {
-                    pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-                    rps[i * object_num + j] = nullptr;
-                    // common::info("Empty slot in evicting slab %p slot %d", slab, j);
-                    continue;
-                }
-                common::debug("Object num per slab: %d", object_num);
-                common::debug("Slot : %d", slab->test_slot(j));
-                DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
-                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            if (slab->test_slot(j) == 0) {
                 rps[i * object_num + j] = nullptr;
                 continue;
             }
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-            auto rp = it->second;
+            // Get RemotablePointer from reverse_pointer_map
+            void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + j * size_map.class_to_size(size_class));
+            uint64_t obj_content = *(uint64_t*)obj_addr;
+            auto rp_from_objmeta = reinterpret_cast<safe::RemotablePointer*>(obj_content);
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                auto it = safe::reverse_pointer_map.find(obj_addr);
+                if (it == safe::reverse_pointer_map.end()) {
+                    if (slab->test_slot(j) == 0) {
+                        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                        rps[i * object_num + j] = nullptr;
+                        // common::info("Empty slot in evicting slab %p slot %d", slab, j);
+                        continue;
+                    }
+                    common::debug("Object num per slab: %d", object_num);
+                    common::debug("Slot : %d", slab->test_slot(j));
+                    DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
+                    pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                    rps[i * object_num + j] = nullptr;
+                    continue;
+                }
+                auto rp_from_map = it->second;
+                DEBUG_ASSERT(rp_from_map == rp_from_objmeta, "RemotablePointer is not the same");
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            #endif
+
+            auto rp = rp_from_objmeta;
+            auto addr_from_pointer = rp->load_pointer() & safe::RemotablePointer::address_mask;
+            if (addr_from_pointer != (uint64_t)obj_addr) {
+                DEBUG_PANIC("RemotablePointer address is not the same");
+            }
             rps[i * object_num + j] = rp;
 
             // Set E bit
@@ -351,6 +524,11 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             }
         }
     }
+    #if (BREAKDOWN_EVICTING)
+        auto cur1 = std::chrono::high_resolution_clock::now();
+        auto set_pointer_evicting = std::chrono::duration_cast<std::chrono::nanoseconds>(cur1 - start_evicting_cold_slabs);
+        cur_breakdown.set_pointer_evicting = set_pointer_evicting.count();
+    #endif
     // Evict cold slabs to remote node
     for (int i = 0; i < slab_num; i++) {
         auto slab = slabs[i];
@@ -378,6 +556,11 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             DEBUG_PANIC("Failed to post send request");
         }
     }
+    #if (BREAKDOWN_EVICTING)
+        auto cur2 = std::chrono::high_resolution_clock::now();
+        auto send_data_reqs = std::chrono::duration_cast<std::chrono::nanoseconds>(cur2 - cur1);
+        cur_breakdown.send_data_reqs = send_data_reqs.count();
+    #endif
 
     // Do Erasure Coding
     uint8_t *data[ec::ec_k];
@@ -391,6 +574,12 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
     }
 
     ec_encode_data(len, ec::ec_k, ec::ec_p, ec::g_tbls,data, parity);
+
+    #if (BREAKDOWN_EVICTING)
+        auto cur3 = std::chrono::high_resolution_clock::now();
+        auto do_ec = std::chrono::duration_cast<std::chrono::nanoseconds>(cur3 - cur2);
+        cur_breakdown.do_ec = do_ec.count();
+    #endif
 
     // Poll send completion
     // Wait for all send requests to complete
@@ -410,6 +599,12 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         }
         complete_num += poll_result;
     } while (complete_num < slab_num);
+
+    #if (BREAKDOWN_EVICTING)
+        auto cur4 = std::chrono::high_resolution_clock::now();
+        auto wait_data_reqs = std::chrono::duration_cast<std::chrono::nanoseconds>(cur4 - cur3);
+        cur_breakdown.wait_data_reqs = wait_data_reqs.count();
+    #endif
 
     // Send p parity
     auto parity_num = ec::ec_p;
@@ -458,6 +653,12 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         complete_num += poll_result;
     } while (complete_num < ec::ec_p);
 
+    #if (BREAKDOWN_EVICTING)
+        auto cur5 = std::chrono::high_resolution_clock::now();
+        auto transfer_parity = std::chrono::duration_cast<std::chrono::nanoseconds>(cur5 - cur4);
+        cur_breakdown.transfer_parity = transfer_parity.count();
+    #endif
+
     // Update RemotablePointers to remote slab
     for (int i = 0; i < slab_num; i++) {
         auto slab = slabs[i];
@@ -471,15 +672,19 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
                 continue;
             }
             auto key = (r_slab_id << 13) | j;
-            pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
-            safe::remote_reverse_pointer_map[key] = rp;
-            pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
+                safe::remote_reverse_pointer_map[key] = rp;
+                pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+            #endif
 
             // Set reverse_pointer_map
             void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + j * size_map.class_to_size(size_class));
-            pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            safe::reverse_pointer_map.erase(obj_addr);
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                safe::reverse_pointer_map.erase(obj_addr);
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            #endif
 
             // Set remote slab bitmap
             remote_slab->mark_slot(j);
@@ -492,9 +697,11 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             auto res = rp->cas_pointer(e_pointer_contents[i * object_num + j], r_pointer_content);
             if (!res) {
                 remote_slab->clear_slot(j);
-                pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
-                safe::remote_reverse_pointer_map.erase(key);
-                pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+                #if (DEBUG_OBJ_METADATA)
+                    pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
+                    safe::remote_reverse_pointer_map.erase(key);
+                    pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+                #endif
                 continue;
             }
             #if (BREAKDOWN_EXP)
@@ -502,129 +709,11 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             #endif
         }
     }
-
+    #if (BREAKDOWN_EVICTING)
+        auto cur6 = std::chrono::high_resolution_clock::now();
+        auto set_pointer_remote = std::chrono::duration_cast<std::chrono::nanoseconds>(cur6 - cur5);
+        cur_breakdown.set_pointer_remote = set_pointer_remote.count();
+    #endif
 }
 
-void Evicting::evict_cold_slab(Slab *slab, Slab *remote_slab, uint64_t remote_slab_id) {
-    // Set E bit to every RemotablePointer in the slab
-    auto size_class = slab->get_size_class();
-    auto object_num = size_map.get_object_num_per_slab(size_class);
-    std::vector<safe::RemotablePointer*> rps;
-    std::vector<uint64_t> e_pointer_contents; // Pointer contents with E bit set
-    rps.resize(object_num);
-    e_pointer_contents.resize(object_num);
-
-    for (int i = 0; i < object_num; i++) {
-        // Get RemotablePointer from reverse_pointer_map
-        pthread_spin_lock(&safe::reverse_pointer_map_lock);
-        void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
-        auto it = safe::reverse_pointer_map.find(obj_addr);
-        if (it == safe::reverse_pointer_map.end()) {
-            common::debug("Object num per slab: %d", object_num);
-            common::debug("Slot : %d", slab->test_slot(i));
-            DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-            continue;
-        }
-        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-        auto rp = it->second;
-        rps[i] = rp;
-
-        // Set E bit
-        while (true) {
-            auto pointer_content = rp->load_pointer();
-            if (pointer_content & safe::RemotablePointer::evicting_mask || pointer_content & safe::RemotablePointer::moving_mask) {
-                DEBUG_PANIC("M/E bit should not be set");
-            }
-
-            // If A bit set
-            if(pointer_content & safe::RemotablePointer::access_mask) {
-                continue;
-            }
-
-            auto new_pointer_content = pointer_content | safe::RemotablePointer::evicting_mask;
-            if (!rp->cas_pointer(pointer_content, new_pointer_content)) {
-                continue;
-            }
-            e_pointer_contents[i] = new_pointer_content;
-            break;
-        }
-    }
-    // Evict cold slab to remote node
-    auto remote_node_id = remote_slab->get_node_id();
-    auto rc = net::tl_net_res->rcs[remote_node_id];
-    ibv_qp *qp = rc->get_qp();
-    ibv_sge sge;
-    memset(&sge, 0, sizeof(sge));
-    sge.addr = (uintptr_t)slab->get_start_addr();
-    sge.length = slab->get_num_pages() * mm::page_size_;
-    sge.lkey = slab->lkey;
-
-    ibv_send_wr wr;
-    memset(&wr, 0, sizeof(wr));
-    wr.wr_id = net::tl_net_res->next_wr_id++;
-    wr.sg_list = &sge;
-    wr.num_sge = 1;
-    wr.opcode = IBV_WR_RDMA_WRITE;
-    wr.send_flags = IBV_SEND_SIGNALED;
-    wr.wr.rdma.remote_addr = (uint64_t)remote_slab->get_start_addr();
-    wr.wr.rdma.rkey = remote_slab->rkey;
-    ibv_send_wr *bad_wr = nullptr;
-    if (ibv_post_send(qp, &wr, &bad_wr)) {
-        DEBUG_PANIC("Failed to post send request");
-    }
-    ibv_wc wc;
-    int poll_result;
-    do {
-        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc);
-    } while (poll_result == 0);
-    if (poll_result < 0) {
-        DEBUG_PANIC("Failed to poll send cq");
-    }
-    if (wc.status != IBV_WC_SUCCESS) {
-        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
-        exit(1);
-    }
-    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
-
-    // Update RemotablePointers to remote slab
-    for (int i = 0; i < object_num; i++) {
-        // Set remote_reverse_pointer_map before setting RemotablePointer
-        auto rp = rps[i];
-        auto key = (remote_slab_id << 13) | i;
-        pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
-        safe::remote_reverse_pointer_map[key] = rp;
-        pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
-
-        // Set reverse_pointer_map
-        void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
-        pthread_spin_lock(&safe::reverse_pointer_map_lock);
-        safe::reverse_pointer_map.erase(obj_addr);
-        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-
-        uint64_t r_pointer_content = 0;
-        // Set the object slot to the slab id.
-        r_pointer_content = safe::RemotablePointer::set_slab_id(r_pointer_content, remote_slab_id);
-        // Set the object slot to the object slot.
-        r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, i);
-        auto res = rp->cas_pointer(e_pointer_contents[i], r_pointer_content);
-        if (!res) {
-            common::debug("Accessing during evicting");
-            remote_slab->clear_slot(i);
-            pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
-            safe::remote_reverse_pointer_map.erase(key);
-            pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
-            // void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + i * size_map.class_to_size(size_class));
-            // pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            // auto it = safe::reverse_pointer_map.find(obj_addr);
-            // if (it != safe::reverse_pointer_map.end()) {
-            //     DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
-            // }
-            // pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-            continue;
-        }
-    }
-}
-
-
-}
+} // namespace mm

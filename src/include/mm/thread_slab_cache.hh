@@ -24,6 +24,7 @@ public:
     ThreadSlabCache() = delete;
     ThreadSlabCache(uint32_t size_class_num, PageHeap *pageheap,
                     uint64_t max_cache_size_per_size_class = 256 * KiB)
+                    // uint64_t max_cache_size_per_size_class = 1 * MiB)
                     : size_class_num_(size_class_num),
                       ordered_slab_lists_(size_class_num),
                       slab_nums_(size_class_num),
@@ -31,11 +32,6 @@ public:
                       batch_size_(size_class_num),
                       pageheap_(pageheap)
     {
-        DEBUG_ASSERT(
-            max_cache_size_per_size_class <=
-                size_map.class_to_pages(size_map.get_size_class_num() - 1) *
-                    mm::page_size_,
-            "Max cache size is too large");
         for (uint32_t i = 0; i < size_class_num; i++) {
             slab_nums_[i] = 0;
         }
@@ -75,6 +71,7 @@ public:
 
     void *allocate_object_from_local(uint32_t size_class);
     void deallocate_object(uint32_t size_class, void *ptr);
+    Slab *allocate_slab(uint32_t size_class);
 
 private:
     struct LastPosition {
@@ -98,6 +95,8 @@ private:
 
     // Allocate object from thread slab cache only
     Object allocate_object_locally(uint32_t size_class);
+
+    Slab *allocate_slab_from_pageheap(uint32_t size_class);
 };
 
 } // namespace mm

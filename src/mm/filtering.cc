@@ -73,16 +73,31 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                 mm::l_pageheap->release_slab(slab);
                 continue;
             }
+
             void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()));
-            pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            auto _it = safe::reverse_pointer_map.find(object_addr);
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-            if (_it == safe::reverse_pointer_map.end()) {
-                // Object is free
+            uint64_t object_content = *(uint64_t*)object_addr;
+            auto rp_from_objmeta = reinterpret_cast<safe::RemotablePointer*>(object_content);
+
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                auto _it = safe::reverse_pointer_map.find(object_addr);
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                if (_it == safe::reverse_pointer_map.end()) {
+                    // Object is free
+                    auto addr_from_objmeta = rp_from_objmeta->load_pointer() & safe::RemotablePointer::address_mask;
+                    DEBUG_ASSERT(addr_from_objmeta != reinterpret_cast<uint64_t>(object_addr), "Object address inconsistent");
+                    mm::l_pageheap->release_slab(slab);
+                    continue;
+                }
+                auto rp_from_map = _it->second;
+                DEBUG_ASSERT(rp_from_map == rp_from_objmeta, "RemotablePointer is not the same");
+            #endif
+            auto _rp = rp_from_objmeta;
+            auto addr_from_pointer = rp_from_objmeta->load_pointer() & safe::RemotablePointer::address_mask;
+            if (addr_from_pointer != reinterpret_cast<uint64_t>(object_addr)) {
                 mm::l_pageheap->release_slab(slab);
                 continue;
             }
-            auto _rp = _it->second;
             uint64_t _rp_m = 0;
             uint32_t hotness = 0;
 
@@ -154,22 +169,33 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             }
 
             void *object_addr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()) + j * size_map.class_to_size(size_class));
+            uint64_t object_content = *(uint64_t*)object_addr;
+            auto rp_from_objmeta = reinterpret_cast<safe::RemotablePointer*>(object_content);
 
-            // Get RemotablePointer pointer from reverse_pointer_map.
-            pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            auto _it = safe::reverse_pointer_map.find(object_addr);
+            #if (DEBUG_OBJ_METADATA)
+                // Get RemotablePointer pointer from reverse_pointer_map.
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                auto _it = safe::reverse_pointer_map.find(object_addr);
 
-            if (_it == safe::reverse_pointer_map.end()) {
-                // Object is free
+                if (_it == safe::reverse_pointer_map.end()) {
+                    // Object is free
+                    pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                    auto addr_from_objmeta = rp_from_objmeta->load_pointer() & safe::RemotablePointer::address_mask;
+                    DEBUG_ASSERT(addr_from_objmeta != reinterpret_cast<uint64_t>(object_addr), "Object address inconsistent");
+                    continue;
+                }
                 pthread_spin_unlock(&safe::reverse_pointer_map_lock);
-                continue;
-            }
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                auto rp_from_map = _it->second;
+                DEBUG_ASSERT(rp_from_map == rp_from_objmeta, "RemotablePointer is not the same");
+            #endif
 
             uint32_t hotness = 0;
             uint64_t _rp_m = 0;
-            auto _rp = _it->second;
-            DEBUG_ASSERT(_rp, "RemotablePointer is nullptr");
+            auto _rp = rp_from_objmeta;
+            auto addr_from_pointer = _rp->load_pointer() & safe::RemotablePointer::address_mask;
+            if (addr_from_pointer != reinterpret_cast<uint64_t>(object_addr)) {
+                continue;
+            }
 
             // RemotablePointer interaction.
             while (true) {
@@ -224,11 +250,12 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                             }
 
                         }
-                        hot_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                        // hot_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                        hot_buffer_[size_class] = l_thread_slab_cache->allocate_slab(size_class);
                     }
                     DEBUG_ASSERT(hot_buffer_[size_class], "Failed to allocate hot buffer");
                     hot_buffer_[size_class]->set_stat(SlabStatus::HOT);
-                    hot_buffer_[size_class]->set_size_class(size_class);
+                    // hot_buffer_[size_class]->set_size_class(size_class);
                     hot_buffer_next_pos_[size_class] = 0;
                 }
                 hot_buffer_[size_class]->mark_slot(hot_buffer_next_pos_[size_class]);
@@ -261,11 +288,12 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                                 exit(1);
                             }
                         }
-                        cold_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                        // cold_buffer_[size_class] = l_pageheap->allocate_slab(size_map.class_to_pages(size_class));
+                        cold_buffer_[size_class] = l_thread_slab_cache->allocate_slab(size_class);
                     }
                     DEBUG_ASSERT(cold_buffer_[size_class], "Failed to allocate cold buffer");
                     cold_buffer_[size_class]->set_stat(SlabStatus::COLD);
-                    cold_buffer_[size_class]->set_size_class(size_class);
+                    // cold_buffer_[size_class]->set_size_class(size_class);
                     cold_buffer_next_pos_[size_class] = 0;
                 }
                 cold_buffer_[size_class]->mark_slot(cold_buffer_next_pos_[size_class]);
@@ -299,10 +327,12 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                     cold_buffer_[size_class]->clear_slot(cold_buffer_next_pos_[size_class]);
                 }
             } else {
-                pthread_spin_lock(&safe::reverse_pointer_map_lock);
-                safe::reverse_pointer_map.erase(object_addr);
-                safe::reverse_pointer_map[reinterpret_cast<void*>(new_obj_addr)] = _rp;
-                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                #if (DEBUG_OBJ_METADATA)
+                    pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                    safe::reverse_pointer_map.erase(object_addr);
+                    safe::reverse_pointer_map[reinterpret_cast<void*>(new_obj_addr)] = _rp;
+                    pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                #endif
             }
         }
 
@@ -314,6 +344,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
 }
 
 void Filtering::filtering_execute(uint64_t interval_us, int min_evicting_size) {
+    mm::l_thread_slab_cache = new ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
     filtering_instance = new Filtering(interval_us);
     uint32_t min_filtering_size = min_evicting_size;
     auto min_filtering_size_class = size_map.get_size_class(min_filtering_size);

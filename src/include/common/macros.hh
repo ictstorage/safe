@@ -18,4 +18,7 @@
 #define CONTAINER_OF(ptr, type, member) \
     (type*)((char*)(ptr) - offsetof(type, member))
 
+#define LIKELY_IF(x) __builtin_expect(!!(x), 1)
+#define UNLIKELY(x) __builtin_expect(!!(x), 0)
+
 #endif // MACROS_HH

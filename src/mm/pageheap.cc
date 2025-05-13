@@ -1,10 +1,12 @@
 #include "mm/pageheap.hh"
+#include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/mm.hh"
 #include "mm/slab.hh"
 #include "net/net_resource.hh"
 #include <asm-generic/errno.h>
+#include <atomic>
 #include <cstdint>
 #include <infiniband/verbs.h>
 #include <pthread.h>
@@ -13,6 +15,12 @@
 #include <utility>
 
 namespace mm {
+
+
+#if (BREAKDOWN_RELEASE_SLAB)
+    uint64_t batch_alloc_slab_failed_times;
+    uint64_t batch_alloc_slab_success_times;
+#endif
 
 int check = 0;
 void PageHeap::stat_check() {
@@ -25,7 +33,7 @@ void PageHeap::stat_check() {
     }
     free_pages += free_large_slab_num;
     if (free_pages != free_pages_) {
-        common::error("Free pages not match: %ld, %d", free_pages_, free_pages);
+        common::error("Free pages not match: %ld, %d", free_pages_.load(), free_pages);
         DEBUG_PANIC("Free pages not match");
     }
     if (free_pages + used_pages_ != mmapped_pages_) {
@@ -36,8 +44,14 @@ void PageHeap::stat_check() {
 
 Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     pthread_spin_lock(&pageheap_lock);
+    #if (BREAKDOWN_RELEASE_SLAB)
+        // std::chrono::time_point<std::chrono::high_resolution_clock> start;
+        // if (node_id_ == -1 && safe::eval == 1) {
+        //     start = std::chrono::high_resolution_clock::now();
+        // }
+    #endif
     if (used_pages_ + num_pages > max_pages_usage_) {
-        pthread_spin_unlock(&pageheap_lock);
+        // pthread_spin_unlock(&pageheap_lock);
         return nullptr;
     }
     stat_check();
@@ -61,6 +75,14 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
             }
             stat_check();
             pthread_spin_unlock(&pageheap_lock);
+            #if (BREAKDOWN_RELEASE_SLAB)
+                if (node_id_ == -1 && safe::eval == 1) {
+                    // auto end1 = std::chrono::high_resolution_clock::now();
+                    // auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end1 - start);
+                    // alloc_slab_failed_times ++;
+                    // alloc_slab_failed += duration.count();
+                }
+            #endif
             return nullptr;
         }
     }
@@ -81,11 +103,25 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     }
     stat_check();
     pthread_spin_unlock(&pageheap_lock);
+    #if (BREAKDOWN_RELEASE_SLAB)
+        if (node_id_ == -1 && safe::eval == 1) {
+            // auto end1 = std::chrono::high_resolution_clock::now();
+            // auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end1 - start);
+            // alloc_slab_success_times ++;
+            // alloc_slab_success += duration.count();
+        }
+    #endif
     return slab;
 }
 
 void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages, uint32_t *got, Slab **slabs) {
     pthread_spin_lock(&pageheap_lock);
+    #if (BREAKDOWN_RELEASE_SLAB)
+        // std::chrono::time_point<std::chrono::high_resolution_clock> start;
+        // if (node_id_ == -1 && safe::eval == 1) {
+        //     start = std::chrono::high_resolution_clock::now();
+        // }
+    #endif
     stat_check();
     if (slab_nums * num_pages + used_pages_ > max_pages_usage_) {
         auto available_pages = max_pages_usage_ - used_pages_;
@@ -100,6 +136,19 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
                 used_pages_ += slab_got * num_pages;
                 free_pages_ -= slab_got * num_pages;
                 stat_check();
+                #if (BREAKDOWN_RELEASE_SLAB)
+                    if (node_id_ == -1 && safe::eval == 1) {
+                        // auto end1 = std::chrono::high_resolution_clock::now();
+                        // auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end1 - start);
+                        if (slab_got == 0) {
+                            batch_alloc_slab_failed_times++;
+                            // batch_alloc_slab_failed += duration.count();
+                        } else {
+                            batch_alloc_slab_success_times++;
+                            // batch_alloc_slab_success += duration.count();
+                        }
+                    }
+                #endif
                 pthread_spin_unlock(&pageheap_lock);
                 return;
             }
@@ -130,6 +179,19 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
     free_pages_ -= slab_got * num_pages;
     stat_check();
     pthread_spin_unlock(&pageheap_lock);
+    #if (BREAKDOWN_RELEASE_SLAB)
+        if (node_id_ == -1 && safe::eval == 1) {
+            // auto end1 = std::chrono::high_resolution_clock::now();
+            // auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end1 - start);
+            if (slab_got == 0) {
+                batch_alloc_slab_failed_times++;
+                // batch_alloc_slab_failed += duration.count();
+            } else {
+                batch_alloc_slab_success_times++;
+                // batch_alloc_slab_success += duration.count();
+            }
+        }
+    #endif
 }
 
 Slab *PageHeap::allocate_large_slab(uint32_t num_pages) {
@@ -360,6 +422,12 @@ Slab *PageHeap::try_merge_right_slab(Slab *slab) {
 
 void PageHeap::release_slab(Slab *slab) {
     pthread_spin_lock(&pageheap_lock);
+    #if (BREAKDOWN_RELEASE_SLAB)
+        // std::chrono::time_point<std::chrono::high_resolution_clock> start;
+        // if (node_id_ == -1 && safe::eval == 1) {
+        //     start = std::chrono::high_resolution_clock::now();
+        // }
+    #endif
     stat_check();
     slab->set_stat(SlabStatus::FREE);
     free_pages_ += slab->get_num_pages();
@@ -375,6 +443,14 @@ void PageHeap::release_slab(Slab *slab) {
     }
     stat_check();
     pthread_spin_unlock(&pageheap_lock);
+    #if (BREAKDOWN_RELEASE_SLAB)
+        // if (node_id_ == -1 && safe::eval == 1) {
+        //     auto end2 = std::chrono::high_resolution_clock::now();
+        //     auto duration2 = std::chrono::duration_cast<std::chrono::nanoseconds>(end2 - start);
+        //     merge_and_release += duration2.count();
+        //     release_called_times++;
+        // }
+    #endif
 }
 
 Slab *PageHeap::merge_adjacent_slabs(Slab *slab) {
