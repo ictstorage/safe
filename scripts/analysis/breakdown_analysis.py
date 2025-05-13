@@ -17,7 +17,7 @@ def read_final_1w_lines_and_process_data(file_path):
     
     with open(file_path, 'r') as f:
         # Read the last 1w lines
-        lines = f.readlines()[-500000:]
+        lines = f.readlines()[-500000:-10]
         for line in lines:
             values = [float(x) for x in line.strip().split(' ')]
             wait_time = values[0]
@@ -25,9 +25,16 @@ def read_final_1w_lines_and_process_data(file_path):
             if wait_time != 0:
                 continue
             wait_free = values[1]
+            slab_alloc = values[2]
+            slab_transfer = values[3]
+            pointer_set = values[4]
+            release_resource = values[5]
+            local_dereference = values[6]
+            if wait_free <= 100:
+                wait_free = 0
             size_class = values[7]
             # Store metrics (excluding wait_time and total_time)
-            metrics = values[1:7]
+            metrics = [wait_free, slab_alloc, slab_transfer, pointer_set, release_resource, local_dereference]
             # wait_memory_free, slab_alloc, slab_transfer, pointer_set, release_resource, local_dereference
             for i, metric in enumerate(metrics):
                 if wait_free == 0:
@@ -58,7 +65,6 @@ def calculate_statistics(data_low, data_high):
 def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_data_avg):
     # plt.rcParams['font.family'] = 'Times New Roman'
     
-    # 使用 gridspec 创建布局
     fig = plt.figure(figsize=(15, 5))
     gs = fig.add_gridspec(2, 1, height_ratios=[1, 1], hspace=0.5)
     
@@ -100,8 +106,9 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
 
     ax1.set_title('Swap-in Breakdown (Low Memory Usage)')
     ax1.set_xlabel('Time (μs)')
-    ax1.set_xlim(0, 50)
-    ax1.set_xticks(np.arange(0, 50, 5))  # 从0到1100，步长为50
+    ax1_x_limit = 100
+    ax1.set_xlim(0, ax1_x_limit)
+    ax1.set_xticks(np.arange(0, ax1_x_limit, 5))
     ax1.set_yticks(y_positions)
     ax1.set_yticklabels(['Slab', 'Object'])
 
@@ -121,7 +128,7 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
     # ax2.set_title('Swap-in Breakdown (High Memory Usage)')
     # ax2.set_xlabel('Time (μs)')
     # ax2.set_xlim(0, 1600)
-    # ax2.set_xticks(np.arange(0, 1600, 200))  # 从0到1100，步长为50
+    # ax2.set_xticks(np.arange(0, 1600, 200)) 
     # ax2.set_yticks(y_positions)
     # ax2.set_yticklabels(['Slab', 'Object'])
 
@@ -139,8 +146,9 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
 
     ax2.set_title('Swap-in Breakdown (Average)')
     ax2.set_xlabel('Time (μs)')
-    ax2.set_xlim(0, 800)
-    ax2.set_xticks(np.arange(0, 800, 100))  # 从0到1100，步长为50
+    ax2_x_limit = 500
+    ax2.set_xlim(0, ax2_x_limit)
+    ax2.set_xticks(np.arange(0, ax2_x_limit, 20))
     ax2.set_yticks(y_positions)
     ax2.set_yticklabels(['Slab', 'Object'])
 
