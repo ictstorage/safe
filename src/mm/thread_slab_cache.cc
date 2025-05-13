@@ -3,7 +3,9 @@
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/sizemap.hh"
+#include "mm/slab.hh"
 #include <cstdint>
+#include <cstring>
 
 namespace mm {
 
@@ -109,6 +111,72 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class) {
     }
 
     return allocate_object_locally(size_class);
+}
+
+Slab *ThreadSlabCache::allocate_slab_from_pageheap(uint32_t size_class) {
+    // Add all slabs in ordered_slab_lists_[size_class] to global free list
+    global_slab_cache.push_back_slabs(ordered_slab_lists_[size_class]);
+
+    slab_nums_[size_class] = 0;
+    last_positions_[size_class] = {nullptr, 0xFFFFFFFFULL};
+
+    if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
+        batch_size_[size_class] ++;
+    }
+
+    // Batch allocate new slabs from pageheap
+    uint32_t got = 0;
+    uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class];
+    Slab *slabs[slab_need];
+    memset(slabs, 0, sizeof(Slab*) * slab_need);
+    pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
+    if (got == 0) {
+        return nullptr;
+    }
+
+    for (uint32_t i = 0; i < got - 1; i++) {
+        slabs[i]->set_size_class(size_class);
+        ordered_slab_lists_[size_class].push_back(slabs[i]);
+    }
+
+    // Update last_positions_[size_class]
+    last_positions_[size_class] = {ordered_slab_lists_[size_class].get_head(), (uint32_t)-1};
+    if (got == 1) {
+        // If only one slab, set last_slab to nullptr
+        DEBUG_ASSERT(last_positions_[size_class].last_slab == nullptr, "last_slab should be nullptr");
+    }
+
+    auto ret_slab = slabs[got - 1];
+    ret_slab->set_size_class(size_class);
+
+    return ret_slab;
+}
+
+Slab *ThreadSlabCache::allocate_slab(uint32_t size_class) {
+    if (last_positions_[size_class].last_slab == nullptr) {
+        return allocate_slab_from_pageheap(size_class);
+    }
+
+    // If current slab not used yet, return it
+    if (last_positions_[size_class].slot_idx == 0xFFFFFFFFULL || last_positions_[size_class].slot_idx == -1) {
+        auto slab = last_positions_[size_class].last_slab->get_data();
+        last_positions_[size_class].last_slab = last_positions_[size_class].last_slab->get_next();
+        ordered_slab_lists_[size_class].remove(slab);
+        last_positions_[size_class].slot_idx = -1;
+        return slab;
+    }
+
+    // If next slab exists, return it
+    auto next_slab_listnode = last_positions_[size_class].last_slab->get_next();
+    if (next_slab_listnode != nullptr) {
+        // Remove the slab from ordered_slab_lists_
+        auto slab = next_slab_listnode->get_data();
+        ordered_slab_lists_[size_class].remove(slab);
+        return slab;
+    }
+
+    // If no next slab, allocate a new slab from pageheap
+    return allocate_slab_from_pageheap(size_class);
 }
 
 // If you need to free an object, you should call ~RemotablePointer() to free the object
