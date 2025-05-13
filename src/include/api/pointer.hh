@@ -1,6 +1,7 @@
 #ifndef REMOTABLE_POINTER_HH
 #define REMOTABLE_POINTER_HH
 
+#include "common/concurrent_map.hh"
 #include "common/debug_assert.hh"
 #include "common/macros.hh"
 #include <atomic>
@@ -25,6 +26,10 @@ struct RemoteDereferenceBreakDown {
     uint32_t total;
     int size_class;
 };
+extern volatile int breakdown_exp_stop__;
+// Lock free queue
+extern std::vector <RemoteDereferenceBreakDown>* remote_dereference_breakdown_per_thread;
+extern int breakdown_exp_thread_num;
 #endif
 
 extern volatile int eval;
@@ -162,12 +167,16 @@ private:
 
 };
 
-extern pthread_spinlock_t reverse_pointer_map_lock;
-extern std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
-extern pthread_spinlock_t remote_reverse_pointer_map_lock;
-// Slab ID << 13 + Object Slot -> RemotablePointer *
-extern std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
-void reverse_pointer_map_init();
+#define DEBUG_OBJ_METADATA 0
+void global_pointer_init(int thread_num);
+void swap_in_init();
+#if (DEBUG_OBJ_METADATA)
+    extern pthread_spinlock_t reverse_pointer_map_lock;
+    extern std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
+    extern pthread_spinlock_t remote_reverse_pointer_map_lock;
+    // Slab ID << 13 + Object Slot -> RemotablePointer *
+    extern std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
+#endif
 
 } // namespace safe
 

@@ -1,6 +1,7 @@
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
+#include "common/macros.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
 #include "mm/sizemap.hh"
@@ -14,6 +15,7 @@
 #include <memory>
 #include <pthread.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 #include "mm/mm.hh"
@@ -22,19 +24,39 @@
 
 namespace safe {
 
+#define BREAKDOW_POINTER_SET 0
+
 uint64_t RemotablePointer::address_prefix = 0;
-pthread_spinlock_t reverse_pointer_map_lock;
-std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
 Granularity granularity_ = slab_granularity;
 
-// For object on remote node
-pthread_spinlock_t remote_reverse_pointer_map_lock;
-// Slab ID << 13 + Object Slot -> RemotablePointer *
-std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
+// Used for debugging obj metadata
+#if (DEBUG_OBJ_METADATA)
+    pthread_spinlock_t reverse_pointer_map_lock;
+    std::unordered_map<void*, RemotablePointer*> reverse_pointer_map;
+    // For object on remote node
+    pthread_spinlock_t remote_reverse_pointer_map_lock;
+    // Slab ID << 13 + Object Slot -> RemotablePointer *
+    std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
+#endif
+
+#if (BREAKDOW_POINTER_SET)
+    struct breakdown_pointer_set {
+        int get_remotable_pointer = 0;
+        int cas_pointer = 0;
+        int set_reverse_pointer = 0;
+        int mark_slot = 0;
+    };
+
+    pthread_spinlock_t breakdown_pointer_set_spin_lock;
+    std::vector<struct breakdown_pointer_set> breakdown_pointer_set_lats;
+#endif
 
 #if (BREAKDOWN_EXP)
-pthread_spinlock_t remote_dereference_breakdown_lock;
-std::vector<RemoteDereferenceBreakDown> remote_dereference_breakdown;
+volatile int breakdown_exp_stop__ = 0;
+// Lock free queue
+std::vector <RemoteDereferenceBreakDown>* remote_dereference_breakdown_per_thread;
+thread_local int breakdown_exp_thread_id = -1;
+int breakdown_exp_thread_num;
 union slab_access_stat {
     struct swap_in_slab {
         int slab_size;
@@ -45,15 +67,17 @@ union slab_access_stat {
         std::atomic<int> accumulated_access_latency;
     } swap_in_object;
 };
-std::unordered_map<uint64_t, slab_access_stat *> slab_access_stats;
-pthread_spinlock_t slab_access_stats_lock;
-std::atomic<uint64_t> swap_in_data_amount{0};
+using slab_access_stat_map = std::unordered_map<uint64_t, slab_access_stat *>;
+std::vector<slab_access_stat_map *> slab_access_stats_per_thread;
+slab_access_stat_map gl_slab_access_stats;
 #endif
 
 volatile int eval = 0;
 
 void dump_breakdown() {
 #if (BREAKDOWN_EXP)
+    breakdown_exp_stop__ = 1;
+    usleep(1000 * 1000);
     // Open file for writing
     common::info("Dumping remote dereference breakdown");
     FILE *fp = fopen("remote_dereference_breakdown.txt", "w");
@@ -63,11 +87,30 @@ void dump_breakdown() {
     }
 
     // Write breakdown data to file
-    pthread_spin_lock(&remote_dereference_breakdown_lock);
-    for (const auto &breakdown : remote_dereference_breakdown) {
-        fprintf(fp, "%u %u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab,
+    int line_total = 0;
+    int line_written = 0;
+    for (int i = 0; i < breakdown_exp_thread_num; i++) {
+        line_total += remote_dereference_breakdown_per_thread[i].size();
+    }
+    for (int i = 0;; i ++) {
+        auto done = 0;
+        for (int j = 0; j < breakdown_exp_thread_num; j++) {
+            if (i >= remote_dereference_breakdown_per_thread[j].size()) {
+                done ++;
+                continue;
+            }
+            auto breakdown = remote_dereference_breakdown_per_thread[j][i];
+            fprintf(fp, "%u %u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab,
                 breakdown.wait_memory_free, breakdown.slab_allocation, breakdown.slab_transfer,
                 breakdown.pointer_set_local, breakdown.release_resource, breakdown.local_dereference, breakdown.total, breakdown.size_class);
+            line_written ++;
+            if (line_written % 2000000 == 0) {
+                common::info("Dumping remote dereference breakdown, %d/%d", line_written, line_total);
+            }
+        }
+        if (done == breakdown_exp_thread_num) {
+            break;
+        }
     }
     fclose(fp);
     common::info("Dumped remote dereference breakdown");
@@ -78,8 +121,24 @@ void dump_breakdown() {
         common::error("Failed to open file for writing");
         return;
     }
-    pthread_spin_lock(&slab_access_stats_lock);
-    for (const auto &it : slab_access_stats) {
+
+    // Merge slab access stats per thread to global slab access stats
+    for (int i = 0; i < breakdown_exp_thread_num; i++) {
+        auto slab_access_stats_td = *slab_access_stats_per_thread[i];
+        for (const auto &it : slab_access_stats_td) {
+            auto slab_stat = it.second;
+            auto slab_id = it.first;
+            auto it2 = gl_slab_access_stats.find(slab_id);
+            if (it2 == gl_slab_access_stats.end()) {
+                gl_slab_access_stats[slab_id] = slab_stat;
+            } else {
+                DEBUG_ASSERT(slab_id == it2->first, "Slab ID should be the same");
+                it2->second->swap_in_object.accumulated_access_latency += slab_stat->swap_in_object.accumulated_access_latency.load();
+                delete slab_stat;
+            }
+        }
+    }
+    for (const auto &it : gl_slab_access_stats) {
         auto slab_stat = it.second;
         if (granularity_ == slab_granularity) {
             fprintf(fp2, "%lu %d %d %d\n", it.first, slab_stat->swap_in_slab.slab_size,
@@ -89,41 +148,77 @@ void dump_breakdown() {
             fprintf(fp2, "%lu %d\n", it.first, slab_stat->swap_in_object.accumulated_access_latency.load());
         }
     }
-    common::info("Swap in data amount: %lu", swap_in_data_amount.load());
     exit(0);
 #endif
+
+    #if (BREAKDOW_POINTER_SET)
+        common::info("Dumping pointer set breakdown");
+        FILE *fp = fopen("pointer_set_breakdown.txt", "w");
+        if (fp == nullptr) {
+            common::error("Failed to open file for writing");
+            return;
+        }
+
+        // Write breakdown data to file
+        pthread_spin_lock(&breakdown_pointer_set_spin_lock);
+        for (const auto &breakdown : breakdown_pointer_set_lats) {
+            fprintf(fp, "%d %d %d %d\n", breakdown.get_remotable_pointer, breakdown.cas_pointer, breakdown.set_reverse_pointer, breakdown.mark_slot);
+        }
+        fclose(fp);
+        exit(0);
+    #endif
 }
 
-void reverse_pointer_map_init() {
+// Called by user threads
+void swap_in_init() {
+    #if (BREAKDOWN_EXP)
+    static std::atomic<int> td_id_getter{0};
+    int id = td_id_getter.fetch_add(1);
+    breakdown_exp_thread_id = id;
+    #endif
+}
+
+void global_pointer_init(int thread_num) {
 #if (BREAKDOWN_EXP)
-    if (pthread_spin_init(&remote_dereference_breakdown_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
-        DEBUG_PANIC("Failed to initialize remote dereference breakdown lock");
-    }
-    if (pthread_spin_init(&slab_access_stats_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
-        DEBUG_PANIC("Failed to initialize slab access stats lock");
+    remote_dereference_breakdown_per_thread = new std::vector<RemoteDereferenceBreakDown>[thread_num];
+    breakdown_exp_thread_num = thread_num;
+    for (int i = 0; i < thread_num; i++) {
+        auto slab_access_stats = new slab_access_stat_map;
+        slab_access_stats_per_thread.push_back(slab_access_stats);
     }
 #endif
-    if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
-        DEBUG_PANIC("Failed to initialize reverse pointer map lock");
-    }
-    reverse_pointer_map.clear();
-    if (pthread_spin_init(&remote_reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
-        DEBUG_PANIC("Failed to initialize remote reverse pointer map lock");
-    }
-    remote_reverse_pointer_map.clear();
+
+    #if (BREAKDOW_POINTER_SET)
+        if (pthread_spin_init(&breakdown_pointer_set_spin_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+            DEBUG_PANIC("Failed to initialize lock");
+        }
+    #endif
+
+    #if (DEBUG_OBJ_METADATA)
+        if (pthread_spin_init(&reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+            DEBUG_PANIC("Failed to initialize reverse pointer map lock");
+        }
+        reverse_pointer_map.clear();
+        if (pthread_spin_init(&remote_reverse_pointer_map_lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+            DEBUG_PANIC("Failed to initialize remote reverse pointer map lock");
+        }
+        remote_reverse_pointer_map.clear();
+    #endif
 }
 
 #if (BREAKDOWN_EXP)
     void swap_in_slab_record(uint64_t slab_id, uint32_t size_class) {
-        pthread_spin_lock(&slab_access_stats_lock);
-        auto it = slab_access_stats.find(slab_id);
-        if (it == slab_access_stats.end()) {
+        if(UNLIKELY(breakdown_exp_thread_id == -1)) {
+            DEBUG_PANIC("Thread ID not set");
+        }
+
+        auto it = slab_access_stats_per_thread[breakdown_exp_thread_id]->find(slab_id);
+        if (it == slab_access_stats_per_thread[breakdown_exp_thread_id]->end()) {
             auto slab_stat = new slab_access_stat;
             memset(slab_stat, 0, sizeof(slab_access_stat));
             slab_stat->swap_in_slab.slab_size = mm::size_map.class_to_pages(size_class) * mm::page_size_;
-            slab_access_stats[slab_id] = slab_stat;
+            slab_access_stats_per_thread[breakdown_exp_thread_id]->insert({slab_id, slab_stat});
         }
-        pthread_spin_unlock(&slab_access_stats_lock);
     }
 
     void RemotablePointer::swap_in_object_record(uint64_t slab_id) {
@@ -133,15 +228,19 @@ void reverse_pointer_map_init() {
     }
     void RemotablePointer::access_swap_in_object_record(uint32_t access_latency) {
         if (if_swapped_in && !if_accessed_after_swap_in) {
-            slab_access_stat * slab_stat = nullptr;
-            pthread_spin_lock(&slab_access_stats_lock);
-            auto it = slab_access_stats.find(swap_in_slab_id);
-            if (it != slab_access_stats.end()) {
+            slab_access_stat* slab_stat = nullptr;
+            auto &l_stats = *slab_access_stats_per_thread[breakdown_exp_thread_id];
+            auto it = l_stats.find(swap_in_slab_id);
+            auto cur1 = std::chrono::high_resolution_clock::now();
+            if (it != l_stats.end()) {
                 slab_stat = it->second;
             } else {
-                DEBUG_PANIC("Slab access stat not found");
+                // Create a new slab access stat
+                slab_stat = new slab_access_stat;
+                memset(slab_stat, 0, sizeof(slab_access_stat));
+                slab_stat->swap_in_slab.slab_size = mm::size_map.class_to_pages(size_class_) * mm::page_size_;
+                l_stats.insert({swap_in_slab_id, slab_stat});
             }
-            pthread_spin_unlock(&slab_access_stats_lock);
 
             if (granularity_ == slab_granularity) {
                 slab_stat->swap_in_slab.access_size += mm::size_map.class_to_size(size_class_);
@@ -173,9 +272,15 @@ RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     DEBUG_ASSERT(get_hotness_byte(pointer_) == 0, "Hotness byte should be 0");
     size_class_ = size_class;
 
-    pthread_spin_lock(&reverse_pointer_map_lock);
-    reverse_pointer_map[object_addr] = this;
-    pthread_spin_unlock(&reverse_pointer_map_lock);
+    #if (DEBUG_OBJ_METADATA)
+        pthread_spin_lock(&reverse_pointer_map_lock);
+        reverse_pointer_map[object_addr] = this;
+        pthread_spin_unlock(&reverse_pointer_map_lock);
+    #endif
+
+    // Set first 8byte of object to this address
+    uint64_t *content = reinterpret_cast<uint64_t*>(object_addr);
+    *content = (uint64_t)this;
 }
 
 RemotablePointer::~RemotablePointer() {
@@ -302,10 +407,12 @@ void RemotablePointer::fetch_remote_object(uint64_t remote_slab_id, uint32_t off
     // ============================== Breakdown ==========================
 
     // Set new pointer
-    pthread_spin_lock(&remote_reverse_pointer_map_lock);
-    auto key = (remote_slab_id << 13) | offset;
-    remote_reverse_pointer_map.erase(key);
-    pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+    #if (DEBUG_OBJ_METADATA)
+        pthread_spin_lock(&remote_reverse_pointer_map_lock);
+        auto key = (remote_slab_id << 13) | offset;
+        remote_reverse_pointer_map.erase(key);
+        pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+    #endif
     auto new_pointer_content = reinterpret_cast<uint64_t>(local_obj_addr) & address_mask;
     new_pointer_content |= present_mask;
     auto cur_ptr = pointer_.load();
@@ -317,9 +424,11 @@ void RemotablePointer::fetch_remote_object(uint64_t remote_slab_id, uint32_t off
         common::error("Failed to set pointer content, cur: %lx, new: %lx", cur_ptr, new_pointer_content);
         DEBUG_PANIC("Failed to set pointer content");
     }
-    pthread_spin_lock(&reverse_pointer_map_lock);
-    reverse_pointer_map[local_obj_addr] = this;
-    pthread_spin_unlock(&reverse_pointer_map_lock);
+    #if (DEBUG_OBJ_METADATA)
+        pthread_spin_lock(&reverse_pointer_map_lock);
+        reverse_pointer_map[local_obj_addr] = this;
+        pthread_spin_unlock(&reverse_pointer_map_lock);
+    #endif
 
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
@@ -364,8 +473,8 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 #endif
     auto cur = start;
     // Get slab metadata from slabid_to_slab_map
-    auto slab_m = mm::find_slab_and_remove(remote_slab_id);
-    if (slab_m == nullptr) {
+    auto slab_remote = mm::find_slab_and_remove(remote_slab_id);
+    if (slab_remote == nullptr) {
         // Used for debugging
         // DEBUG_PANIC("Failed to find slab in slabid_to_slab_map");
         // If slab transfering or free, wait until P bit is set
@@ -393,7 +502,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 
     // Wait slab status to be REMOTE
     while (true) {
-        auto s = slab_m->get_stat();
+        auto s = slab_remote->get_stat();
         if (s == mm::SlabStatus::REMOTE) {
             break;
         }
@@ -408,53 +517,56 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         }
     }
 
-    // ==================== Breakdown ==========================
-    #if (BREAKDOWN_EXP)
-    swap_in_data_amount.fetch_add(slab_m->get_num_pages() * mm::page_size_);
-    #endif
-    // ==================== Breakdown ==========================
-
     // If not, start transferring slab
     int expected = 0;
-    auto cas_res = slab_m->remote_access_count.compare_exchange_strong(expected, 1);
+    auto cas_res = slab_remote->remote_access_count.compare_exchange_strong(expected, 1);
     if (!cas_res) {
-        common::error("Remote access count should be 0, remote access count: %d", slab_m->remote_access_count.load());
+        common::error("Remote access count should be 0, remote access count: %d", slab_remote->remote_access_count.load());
         DEBUG_PANIC("Remote access count should be 0");
         exit(1);
     }
 
-    slab_m->set_stat(mm::SlabStatus::TRANSFERRING);
+    slab_remote->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
     mm::Slab *new_slab;
-    auto start_allocation_time = std::chrono::high_resolution_clock::now();
-    auto last_allocation_time = start_allocation_time;
+    #if (BREAKDOWN_EXP)
+        auto start_allocation_time = std::chrono::high_resolution_clock::now();
+    #endif
     while (true) {
-        new_slab = mm::l_pageheap->allocate_slab(slab_m->get_num_pages());
+        while (true) {
+            auto used_page_ratio = mm::l_pageheap->get_used_page_ratio();
+            if (used_page_ratio < 0.99) {
+                break;
+            }
+        }
+        #if (BREAKDOWN_EXP)
+            auto last_allocation_time = std::chrono::high_resolution_clock::now();
+        #endif
+        new_slab = mm::l_thread_slab_cache->allocate_slab(slab_remote->get_size_class());
         if (new_slab != nullptr) {
             //=============================== Breakdown ==========================
             #if (BREAKDOWN_EXP)
-            cur = std::chrono::high_resolution_clock::now();
-            auto duration_wait = std::chrono::duration_cast<std::chrono::nanoseconds>(last_allocation_time - start_allocation_time);
-            auto duration_allocation = std::chrono::duration_cast<std::chrono::nanoseconds>(cur - last_allocation_time);
-            breakdown.wait_memory_free += duration_wait.count();
-            breakdown.slab_allocation += duration_allocation.count();
+                cur = std::chrono::high_resolution_clock::now();
+                auto duration_wait = std::chrono::duration_cast<std::chrono::nanoseconds>(last_allocation_time - start_allocation_time);
+                auto duration_allocation = std::chrono::duration_cast<std::chrono::nanoseconds>(cur - last_allocation_time);
+                breakdown.wait_memory_free += duration_wait.count();
+                breakdown.slab_allocation += duration_allocation.count();
             #endif
             // ============================== Breakdown ==========================
             break;
         }
         if (check_timeout(start, remote_dereference_timeout)) {
-            common::error("Allocate slab too long in remote dereference, page num: %d", slab_m->get_num_pages());
+            common::error("Allocate slab too long in remote dereference, page num: %d", slab_remote->get_num_pages());
             mm::l_pageheap->print_pageheap_slab_num();
             DEBUG_PANIC("Allocate slab too long in remote dereference");
             exit(1);
         }
-        last_allocation_time = std::chrono::high_resolution_clock::now();
     }
 
-    new_slab->set_size_class(slab_m->get_size_class());
+    // new_slab->set_size_class(slab_m->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
     // Swap in the slab
-    int remote_node_id = slab_m->get_node_id();
+    int remote_node_id = slab_remote->get_node_id();
     auto rc = net::tl_net_res->rcs[remote_node_id];
     // Send rdma_read request to remote node
     ibv_qp *qp = rc->get_qp();
@@ -462,7 +574,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     ibv_sge sge;
     memset(&sge, 0, sizeof(sge));
     sge.addr = (uintptr_t)new_slab_addr;
-    sge.length = slab_m->get_num_pages() * mm::page_size_;
+    sge.length = slab_remote->get_num_pages() * mm::page_size_;
     sge.lkey = new_slab->lkey;
 
     ibv_send_wr wr;
@@ -472,8 +584,8 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     wr.num_sge = 1;
     wr.opcode = IBV_WR_RDMA_READ;
     wr.send_flags = IBV_SEND_SIGNALED;
-    wr.wr.rdma.remote_addr = (uint64_t)slab_m->get_start_addr();
-    wr.wr.rdma.rkey = slab_m->rkey;
+    wr.wr.rdma.remote_addr = (uint64_t)slab_remote->get_start_addr();
+    wr.wr.rdma.rkey = slab_remote->rkey;
 
     ibv_send_wr *bad_wr = nullptr;
     if (ibv_post_send(qp, &wr, &bad_wr)) {
@@ -504,29 +616,58 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     // ============================== Breakdown ==========================
 
     #if (BREAKDOWN_EXP)
-        swap_in_slab_record(remote_slab_id, slab_m->get_size_class());
+        swap_in_slab_record(remote_slab_id, slab_remote->get_size_class());
     #endif
 
-    DEBUG_ASSERT(slab_m, "Slab is nullptr");
+    DEBUG_ASSERT(slab_remote, "Slab is nullptr");
     DEBUG_ASSERT((pointer_.load() & present_mask) == 0, "Pointer should not be present now");
     // Set all remotablepointer in the slab to local
-    auto size_class = slab_m->get_size_class();
-    for (int i = 0; i < mm::size_map.get_object_num_per_slab(size_class); i++) {
-        // Get RemotablePointer * from remote_reverse_pointer_map
-        auto key = (remote_slab_id << 13) | i;
-        pthread_spin_lock(&remote_reverse_pointer_map_lock);
-        auto it = remote_reverse_pointer_map.find(key);
-        if (it == remote_reverse_pointer_map.end()) {
-            DEBUG_ASSERT(slab_m->test_slot(i) == 0, "Cannot find RemotablePointer in remote_reverse_pointer_map for a used slot");
-            pthread_spin_unlock(&remote_reverse_pointer_map_lock);
-            // Set bitmap in slab metadata
+    auto size_class = slab_remote->get_size_class();
+    auto object_num_on_slab = mm::size_map.get_object_num_per_slab(size_class);
+    #if (BREAKDOW_POINTER_SET)
+        struct breakdown_pointer_set bps = {0, 0, 0, 0};
+    #endif
+    for (int i = 0; i < object_num_on_slab; i++) {
+        #if (BREAKDOW_POINTER_SET)
+            auto pointer_set_cur1 = std::chrono::high_resolution_clock::now();
+        #endif
+        if (slab_remote->test_slot(i) == 0) {
+            // If the slot is not used, continue
             DEBUG_ASSERT(!new_slab->test_slot(i), "Slot should not be marked");
             new_slab->clear_slot(i);
             continue;
         }
-        auto rp = it->second;
-        remote_reverse_pointer_map.erase(key);
-        pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+        // Get RemotablePointer * from remote_reverse_pointer_map
+        // Try get from object first 8byte
+        auto obj_addr = reinterpret_cast<uint64_t>(new_slab_addr) + i * mm::size_map.class_to_size(size_class);
+        auto obj_content = *(uint64_t *)obj_addr;
+        auto rp_from_objmeta = reinterpret_cast<RemotablePointer *>(obj_content);
+
+        // Used for debugging obj metadata
+        #if (DEBUG_OBJ_METADATA)
+            // auto key = (remote_slab_id << 13) | i;
+            // pthread_spin_lock(&remote_reverse_pointer_map_lock);
+            // auto it = remote_reverse_pointer_map.find(key);
+            // if (it == remote_reverse_pointer_map.end()) {
+            //     // DEBUG_ASSERT(!find_res, "Cannot find RemotablePointer in remote_reverse_pointer_map, but found in concurrent map");
+            //     DEBUG_ASSERT(slab_m->test_slot(i) == 0, "Cannot find RemotablePointer in remote_reverse_pointer_map for a used slot");
+            //     pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+            //     // Set bitmap in slab metadata
+            //     DEBUG_ASSERT(!new_slab->test_slot(i), "Slot should not be marked");
+            //     new_slab->clear_slot(i);
+            //     DEBUG_ASSERT(rp_from_objmeta == nullptr, "RemotablePointer should be nullptr");
+            //     continue;
+            // }
+            // auto rp_from_map = it->second;
+            // remote_reverse_pointer_map.erase(key);
+            // pthread_spin_unlock(&remote_reverse_pointer_map_lock);
+            // DEBUG_ASSERT(rp_from_objmeta == rp_from_map, "Two RemotablePointer should be the same");
+        #endif
+        auto rp = rp_from_objmeta;
+        #if (BREAKDOW_POINTER_SET)
+            auto pointer_set_cur2 = std::chrono::high_resolution_clock::now();
+            bps.get_remotable_pointer += std::chrono::duration_cast<std::chrono::nanoseconds>(pointer_set_cur2 - pointer_set_cur1).count();
+        #endif
         #if (BREAKDOWN_EXP)
             rp->swap_in_object_record(remote_slab_id);
         #endif
@@ -544,15 +685,38 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             common::error("Failed to set pointer content, cur: %lx, new: %lx", cur, new_pointer_content);
             DEBUG_PANIC("Failed to set pointer content");
         }
+
+        #if (BREAKDOW_POINTER_SET)
+            auto pointer_set_cur3 = std::chrono::high_resolution_clock::now();
+            bps.cas_pointer += std::chrono::duration_cast<std::chrono::nanoseconds>(pointer_set_cur3 - pointer_set_cur2).count();
+        #endif
         // Use store instead of cas
         // rp->pointer_.store(new_pointer_content);
-        pthread_spin_lock(&reverse_pointer_map_lock);
-        reverse_pointer_map[reinterpret_cast<void*>(obj_new_addr)] = rp;
-        pthread_spin_unlock(&reverse_pointer_map_lock);
+        #if (DEBUG_OBJ_METADATA)
+            pthread_spin_lock(&reverse_pointer_map_lock);
+            reverse_pointer_map[reinterpret_cast<void*>(obj_new_addr)] = rp;
+            pthread_spin_unlock(&reverse_pointer_map_lock);
+        #endif
+
+        #if (BREAKDOW_POINTER_SET)
+            auto pointer_set_cur4 = std::chrono::high_resolution_clock::now();
+            bps.set_reverse_pointer += std::chrono::duration_cast<std::chrono::nanoseconds>(pointer_set_cur4 - pointer_set_cur3).count();
+        #endif
 
         // Set bitmap in slab metadata
         new_slab->mark_slot(i);
+
+        #if (BREAKDOW_POINTER_SET)
+            auto pointer_set_cur5 = std::chrono::high_resolution_clock::now();
+            bps.mark_slot += std::chrono::duration_cast<std::chrono::nanoseconds>(pointer_set_cur5 - pointer_set_cur4).count();
+        #endif
     }
+
+    #if (BREAKDOW_POINTER_SET)
+        pthread_spin_lock(&breakdown_pointer_set_spin_lock);
+        breakdown_pointer_set_lats.push_back(bps);
+        pthread_spin_unlock(&breakdown_pointer_set_spin_lock);
+    #endif
 
     //=============================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
@@ -562,11 +726,11 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     #endif
     // ============================== Breakdown ==========================
 
-    auto slab_size_class = slab_m->get_size_class();
+    auto slab_size_class = slab_remote->get_size_class();
     // Add slab back to global slab list
     mm::global_slab_cache.push_back_small_object_slab(slab_size_class, new_slab);
     // release remote slab
-    mm::r_pageheaps[remote_node_id]->release_slab(slab_m);
+    mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
 
     //================================ Breakdown ==========================
     #if (BREAKDOWN_EXP)
@@ -591,6 +755,9 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     RemoteDereferenceBreakDown breakdown;
     int if_remote_access = 0;
     auto function_start = start;
+    if (UNLIKELY(breakdown_exp_stop__ == 1)) {
+        while(1); // Wait for the end of the experiment
+    }
 #endif
     while (true) {
         try_count++;
@@ -677,25 +844,25 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     continue;
                 } else {
                     // Success
-                    pthread_spin_lock(&reverse_pointer_map_lock);
-                    reverse_pointer_map.erase(reinterpret_cast<void*>((_rp & address_mask) | address_prefix));
-                    reverse_pointer_map[new_obj] = this;
-                    pthread_spin_unlock(&reverse_pointer_map_lock);
+                    #if (DEBUG_OBJ_METADATA)
+                        pthread_spin_lock(&reverse_pointer_map_lock);
+                        reverse_pointer_map.erase(reinterpret_cast<void*>((_rp & address_mask) | address_prefix));
+                        reverse_pointer_map[new_obj] = this;
+                        pthread_spin_unlock(&reverse_pointer_map_lock);
+                    #endif
 
                     // ============================== Breakdown ==========================
                     #if (BREAKDOWN_EXP)
                     uint32_t access_latency = 0;
+                    auto function_end = std::chrono::high_resolution_clock::now();
                     if (if_remote_access) {
-                        auto function_end = std::chrono::high_resolution_clock::now();
                         auto elapsed_us = std::chrono::duration_cast<std::chrono::nanoseconds>(function_end - function_start);
                         access_latency = elapsed_us.count();
                         auto local_dereference_time = std::chrono::duration_cast<std::chrono::nanoseconds>(function_end - start);
                         breakdown.local_dereference = local_dereference_time.count();
                         breakdown.total = elapsed_us.count();
                         breakdown.size_class = size_class_;
-                        pthread_spin_lock(&remote_dereference_breakdown_lock);
-                        remote_dereference_breakdown.push_back(breakdown);
-                        pthread_spin_unlock(&remote_dereference_breakdown_lock);
+                        remote_dereference_breakdown_per_thread[breakdown_exp_thread_id].push_back(breakdown);
                     }
                     access_swap_in_object_record(access_latency);
                     #endif
@@ -727,9 +894,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 breakdown.local_dereference = local_dereference_time.count();
                 breakdown.total = elapsed_us.count();
                 breakdown.size_class = size_class_;
-                pthread_spin_lock(&remote_dereference_breakdown_lock);
-                remote_dereference_breakdown.push_back(breakdown);
-                pthread_spin_unlock(&remote_dereference_breakdown_lock);
+                remote_dereference_breakdown_per_thread[breakdown_exp_thread_id].push_back(breakdown);
             }
             access_swap_in_object_record(access_latency);
             #endif
@@ -757,9 +922,11 @@ void RemotablePointer::cancel_dereference() {
 
 void RemotablePointer::free() {
     auto start = std::chrono::high_resolution_clock::now();
-    pthread_spin_lock(&reverse_pointer_map_lock);
-    reverse_pointer_map.erase(reinterpret_cast<void*>((pointer_.load() & address_mask) | address_prefix));
-    pthread_spin_unlock(&reverse_pointer_map_lock);
+    #if (DEBUG_OBJ_METADATA)
+        pthread_spin_lock(&reverse_pointer_map_lock);
+        reverse_pointer_map.erase(reinterpret_cast<void*>((pointer_.load() & address_mask) | address_prefix));
+        pthread_spin_unlock(&reverse_pointer_map_lock);
+    #endif
 
     while (true) {
         auto cur_time = std::chrono::high_resolution_clock::now();

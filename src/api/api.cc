@@ -64,7 +64,8 @@ void safe_init(int argc, char **argv) {
         }
     }
 
-    reverse_pointer_map_init();
+    global_pointer_init(test_config.thread_num);
+    mm::global_init_evicting(config->evict_threads_num);
     mm::init_slab_map();
 
     // Start filtering threads
@@ -157,7 +158,7 @@ void sfree(RemotablePointer *rp) {
     delete rp;
 }
 
-void safe_mutator_register() {
+void safe_mutator_register(int runtime) {
     mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
 
     if (!local_only) {
@@ -180,6 +181,9 @@ void safe_mutator_register() {
             }
         }
         safe::rc_init_lock.unlock();
+        if (!runtime) {
+            swap_in_init();
+        }
     }
 }
 
