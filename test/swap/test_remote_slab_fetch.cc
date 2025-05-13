@@ -103,9 +103,6 @@ void create_object_func(int id) {
             // Because in this test we set pointer pointing to remote object directly.
             // So we need to erase the pointer from reverse_pointer_map.
             // You don't need to do this in normal usage.
-            pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            safe::reverse_pointer_map.erase((void *)obj);
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
 
             pointers.push_back(rp);
             uint64_t pointer_content = 0;
@@ -117,11 +114,6 @@ void create_object_func(int id) {
             if (!res) {
                 DEBUG_PANIC("Failed to set pointer content");
             }
-            // Add it to reverse_pointer_map.
-            pthread_spin_lock(&safe::reverse_pointer_map_lock);
-            auto key = (r_slab_id << 13) | i;
-            safe::remote_reverse_pointer_map[key] = rp;
-            pthread_spin_unlock(&safe::reverse_pointer_map_lock);
         }
         memory_usage.fetch_add(slab_page_num * mm::page_size_);
         // Set all object content to pointer of RemotablePointer.

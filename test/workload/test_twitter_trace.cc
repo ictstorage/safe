@@ -1,7 +1,9 @@
 #include "api/api.hh"
 #include "api/pointer.hh"
 #include "common/debug_info.hh"
+#include "mm/evicting.hh"
 #include "mm/page.hh"
+#include "mm/pageheap.hh"
 #include "mm/sizemap.hh"
 #include "safe_config.hh"
 #include <atomic>
@@ -30,6 +32,70 @@ uint64_t cap;
 std::atomic<uint64_t> memory_usage(0);
 std::mt19937_64 *gen;
 std::uniform_int_distribution<uint64_t> *dist;
+
+thread_local std::vector<uint64_t> obj_deref_lats;
+std::mutex record_mtx;
+std::vector<uint64_t> obj_deref_lats_all;
+volatile int exit_flag = 0;
+std::atomic<int> exit_thread_count{0};
+
+#define IF_RECORD_LATECY 0
+#if IF_RECORD_LATECY
+void dump_lats() {
+    FILE *fp = fopen("obj_deref_lats.txt", "w");
+    if (fp == nullptr) {
+        common::error("Failed to open file for writing");
+        return;
+    }
+    for (auto lat : obj_deref_lats_all) {
+        fprintf(fp, "%lu\n", lat);
+    }
+    fclose(fp);
+}
+#define START_DEREF(x) \
+    std::chrono::time_point<std::chrono::high_resolution_clock> start_deref; \
+    do { \
+        start_deref = std::chrono::high_resolution_clock::now(); \
+    } while (0)
+
+#define RECORD_LATENCY(x) \
+    do { \
+        auto cur = std::chrono::high_resolution_clock::now(); \
+        auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur - start_deref); \
+        auto lat = duration.count(); \
+        obj_deref_lats.push_back(lat); \
+        if (exit_flag == 1) { \
+            record_mtx.lock(); \
+            for (auto lat : obj_deref_lats) { \
+                obj_deref_lats_all.push_back(lat); \
+            } \
+            record_mtx.unlock(); \
+            exit_thread_count++; \
+            while(true); \
+        } \
+    } while (0)
+#define EXIT_RECORD(x) \
+    do { \
+        exit_flag = 1; \
+        while (exit_thread_count.load() < safe::test_config.thread_num) { \
+            std::this_thread::sleep_for(std::chrono::milliseconds(1)); \
+        } \
+        dump_lats(); \
+        common::info("Dumped object dereference latencies"); \
+        exit(0); \
+    } while (0)
+#else
+#define START_DEREF(x) \
+    do { \
+    } while (0)
+#define RECORD_LATENCY(x) \
+    do { \
+    } while (0)
+#define EXIT_RECORD(x) \
+    do { \
+    } while (0)
+#endif
+
 
 pthread_barrier_t barrier;
 
@@ -288,11 +354,11 @@ void test_func(int tid, int threads_num) {
                 common::error("Object allocation failed");
                 return;
             }
-            // Set object content to the RemotablePointer address
-            auto ptr = obj->dereference();
-            uint64_t content = reinterpret_cast<uint64_t>(obj);
-            memcpy(ptr, &content, sizeof(uint64_t));
-            obj->cancel_dereference();
+            // // Set object content to the RemotablePointer address
+            // auto ptr = obj->dereference();
+            // uint64_t content = reinterpret_cast<uint64_t>(obj);
+            // memcpy(ptr, &content, sizeof(uint64_t));
+            // obj->cancel_dereference();
             // Insert the object into the hashmap
             l_hashmap[traces[i].key] = {obj, size};
             if (size >= 512) {
@@ -320,7 +386,9 @@ void test_func(int tid, int threads_num) {
         if (ptr != nullptr) {
             // Reference the object
             auto obj = ptr;
+            START_DEREF(obj);
             auto ptr = obj->dereference();
+            RECORD_LATENCY(obj);
             // Check if object value is the RemotablePointer address
             auto content = *reinterpret_cast<uint64_t*>(ptr);
             if (content != reinterpret_cast<uint64_t>(obj)) {
@@ -385,7 +453,10 @@ int main(int argc, char **argv) {
             // Calculate the dereference bandwidth
             auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
             common::info("Dereference throughput: %f kops", bandwidth);
-            if (duration.count() > 120 * 1000) { // 2 minutes
+            mm::l_pageheap->print_breakdown();
+            if (duration.count() > 60 * 1000) { // 2 minutes
+                EXIT_RECORD(0);
+                mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
             }
             if (duration.count() > 600 * 1000) {

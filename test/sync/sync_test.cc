@@ -105,7 +105,7 @@ int main () {
     {
         void *object = new char[256];
         auto size_class = mm::size_map.get_size_class(256);
-        safe::reverse_pointer_map_init();
+        safe::global_pointer_init(1);
         safe::RemotablePointer *r_p = new safe::RemotablePointer(object, size_class);
 
         // Start two threads, and get thread return value
