@@ -3,6 +3,7 @@
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
+#include "mm/far_cache.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
 #include "mm/sizemap.hh"
@@ -148,6 +149,10 @@ void Evicting::evicting_execute(int min_evicting_size) {
         evicting_instance->parity_slabs[i] = slab;
     }
 
+    for (int i = 0; i < ec::ec_m; i++) {
+        evicting_instance->far_cache[i] = new FarCache(size_map.get_size_class_num(), r_pageheaps[i]);
+    }
+
     while (!evicting_termination) {
         #if (BREAKDOWN_EVICTING)
             auto start_loop= std::chrono::high_resolution_clock::now();
@@ -237,7 +242,8 @@ int Evicting::evict_cold_slabs(int min_evicting_size_class) {
                 slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
             }
 
-            auto remote_slab = r_pageheaps[i]->allocate_slab(page_num);
+            // auto remote_slab = r_pageheaps[i]->allocate_slab(page_num);
+            auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(size_class);
             if (remote_slab == nullptr) {
                 common::error("Failed to allocate remote slab from node id: %d", i);
                 for (int i = 0; i < ec::ec_m; i++) {
@@ -246,7 +252,6 @@ int Evicting::evict_cold_slabs(int min_evicting_size_class) {
                 DEBUG_PANIC("Failed to allocate remote slab");
                 exit(1);
             }
-            remote_slab->set_size_class(size_class);
             auto r_slab_id = get_new_remote_slab_id();
             add_slab_to_map(r_slab_id, remote_slab);
             remote_slabs[i] = remote_slab;
@@ -317,7 +322,7 @@ void Evicting::evict_non_cold_slabs(int min_evicting_size_class) {
                 slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
             }
 
-            auto remote_slab = r_pageheaps[i]->allocate_slab(page_num);
+            auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(size_class);
             if (remote_slab == nullptr) {
                 common::error("Failed to allocate remote slab from node id: %d", i);
                 for (int i = 0; i < ec::ec_m; i++) {
@@ -326,7 +331,6 @@ void Evicting::evict_non_cold_slabs(int min_evicting_size_class) {
                 DEBUG_PANIC("Failed to allocate remote slab");
                 exit(1);
             }
-            remote_slab->set_size_class(size_class);
             auto r_slab_id = get_new_remote_slab_id();
             add_slab_to_map(r_slab_id, remote_slab);
             remote_slabs[i] = remote_slab;
@@ -396,7 +400,7 @@ int Evicting::evicting_one_size_class(int size_class) {
                 slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
             }
 
-            auto remote_slab = r_pageheaps[i]->allocate_slab(page_num);
+            auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(size_class);
             if (remote_slab == nullptr) {
                 common::error("Failed to allocate remote slab from node id: %d", i);
                 for (int i = 0; i < ec::ec_m; i++) {
@@ -405,7 +409,6 @@ int Evicting::evicting_one_size_class(int size_class) {
                 DEBUG_PANIC("Failed to allocate remote slab");
                 exit(1);
             }
-            remote_slab->set_size_class(size_class);
             auto r_slab_id = get_new_remote_slab_id();
             add_slab_to_map(r_slab_id, remote_slab);
             remote_slabs[i] = remote_slab;

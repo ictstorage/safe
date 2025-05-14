@@ -2,7 +2,9 @@
 #define MM_EVICTING_HH
 
 #include "common/macros.hh"
+#include "mm/far_cache.hh"
 #include "mm/slab.hh"
+#include "mm/thread_slab_cache.hh"
 #include "swap/ec_stripe.hh"
 #include <sys/types.h>
 
@@ -26,6 +28,8 @@ public:
     static void terminate() {
         evicting_termination = 1;
     }
+    // far cache
+    FarCache *far_cache[ec::ec_m];
 
 private:
     int evicting_one_size_class(int size_class);
