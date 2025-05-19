@@ -6,6 +6,7 @@
 #include "mm/slab.hh"
 #include <cstdint>
 #include <cstring>
+#include <iostream>
 
 namespace mm {
 
@@ -48,7 +49,10 @@ void *ThreadSlabCache::allocate_object(uint32_t size_class) {
     return allocate_object_with_lkey(size_class).ptr;
 }
 
-Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class) {
+Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class, breakdown_memory_alloc *breakdown) {
+    if (breakdown != nullptr) {
+        breakdown->start_alloc = std::chrono::high_resolution_clock::now();
+    }
     // If no available slot, allocate new slabs from pageheap
     if (last_positions_[size_class].last_slab == nullptr
         || (last_positions_[size_class].slot_idx == mm::size_map.get_object_num_per_slab(size_class) - 1
@@ -94,9 +98,26 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class) {
         // 2. Batch allocate new slabs from pageheap
         uint32_t got = 0;
         uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class]; Slab *slabs[slab_need];
+        std::chrono::time_point<std::chrono::high_resolution_clock> start_wait;
         memset(slabs, 0, sizeof(Slab*) * slab_need);
+        if (breakdown != nullptr) {
+            start_wait = std::chrono::high_resolution_clock::now();
+            breakdown->wait_time = 0;
+        }
+        if (pageheap_->get_node_id() == -1) {
+            // Wait for memory usage drop to 0.99 below
+            auto ratio = pageheap_->get_used_page_ratio();
+            while (ratio > 0.99) {ratio = pageheap_->get_used_page_ratio();}
+        }
+        if (breakdown != nullptr) {
+            auto end_wait = std::chrono::high_resolution_clock::now();
+            breakdown->wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(end_wait - start_wait).count();
+        }
         pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
         if (got == 0) {
+            if (breakdown != nullptr) {
+                breakdown->end_alloc = std::chrono::high_resolution_clock::now();
+            }
             return {nullptr, 0};
         }
 
@@ -110,10 +131,14 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class) {
         batch_start_time_[size_class] = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
-    return allocate_object_locally(size_class);
+    auto ret = allocate_object_locally(size_class);
+    if (breakdown != nullptr) {
+        breakdown->end_alloc = std::chrono::high_resolution_clock::now();
+    }
+    return ret;
 }
 
-Slab *ThreadSlabCache::allocate_slab_from_pageheap(uint32_t size_class) {
+Slab *ThreadSlabCache::allocate_slab_from_pageheap(uint32_t size_class, breakdown_memory_alloc *breakdown) {
     // Add all slabs in ordered_slab_lists_[size_class] to global free list
     global_slab_cache.push_back_slabs(ordered_slab_lists_[size_class]);
 
@@ -129,6 +154,24 @@ Slab *ThreadSlabCache::allocate_slab_from_pageheap(uint32_t size_class) {
     uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class];
     Slab *slabs[slab_need];
     memset(slabs, 0, sizeof(Slab*) * slab_need);
+    auto wait_count = 0;
+    std::chrono::time_point<std::chrono::high_resolution_clock> start_wait;
+    std::chrono::time_point<std::chrono::high_resolution_clock> end_wait;
+    if (breakdown != nullptr) {
+        start_wait = std::chrono::high_resolution_clock::now();
+    }
+    if (pageheap_->get_node_id() == -1) {
+        // Wait for memory usage drop to 0.99 below
+        auto ratio = pageheap_->get_used_page_ratio();
+        while (ratio > 0.99) {
+            wait_count++;
+            ratio = pageheap_->get_used_page_ratio();
+        }
+    }
+    if (breakdown != nullptr) {
+        auto end_wait = std::chrono::high_resolution_clock::now();
+        breakdown->wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(end_wait - start_wait).count();
+    }
     pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
     if (got == 0) {
         return nullptr;
@@ -149,12 +192,19 @@ Slab *ThreadSlabCache::allocate_slab_from_pageheap(uint32_t size_class) {
     auto ret_slab = slabs[got - 1];
     ret_slab->set_size_class(size_class);
 
+    if (breakdown != nullptr) {
+        breakdown->end_alloc = std::chrono::high_resolution_clock::now();
+    }
     return ret_slab;
 }
 
-Slab *ThreadSlabCache::allocate_slab(uint32_t size_class) {
+Slab *ThreadSlabCache::allocate_slab(uint32_t size_class, breakdown_memory_alloc *breakdown) {
+    if (breakdown != nullptr) {
+        breakdown->start_alloc = std::chrono::high_resolution_clock::now();
+    }
+
     if (last_positions_[size_class].last_slab == nullptr) {
-        return allocate_slab_from_pageheap(size_class);
+        return allocate_slab_from_pageheap(size_class, breakdown);
     }
 
     // If current slab not used yet, return it
@@ -163,6 +213,10 @@ Slab *ThreadSlabCache::allocate_slab(uint32_t size_class) {
         last_positions_[size_class].last_slab = last_positions_[size_class].last_slab->get_next();
         ordered_slab_lists_[size_class].remove(slab);
         last_positions_[size_class].slot_idx = -1;
+        if (breakdown != nullptr) {
+            breakdown->wait_time = 0;
+            breakdown->end_alloc = std::chrono::high_resolution_clock::now();
+        }
         return slab;
     }
 
@@ -172,11 +226,15 @@ Slab *ThreadSlabCache::allocate_slab(uint32_t size_class) {
         // Remove the slab from ordered_slab_lists_
         auto slab = next_slab_listnode->get_data();
         ordered_slab_lists_[size_class].remove(slab);
+        if (breakdown != nullptr) {
+            breakdown->wait_time = 0;
+            breakdown->end_alloc = std::chrono::high_resolution_clock::now();
+        }
         return slab;
     }
 
     // If no next slab, allocate a new slab from pageheap
-    return allocate_slab_from_pageheap(size_class);
+    return allocate_slab_from_pageheap(size_class, breakdown);
 }
 
 // If you need to free an object, you should call ~RemotablePointer() to free the object
