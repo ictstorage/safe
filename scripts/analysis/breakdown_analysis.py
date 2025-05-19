@@ -28,14 +28,12 @@ def read_final_1w_lines_and_process_data(file_path):
             slab_alloc = values[2]
             slab_transfer = values[3]
             pointer_set = values[4]
-            release_resource = values[5]
-            local_dereference = values[6]
-            if wait_free <= 100:
-                wait_free = 0
-            size_class = values[7]
+            insert_global_list = values[5]
+            release_resource = values[6]
+            local_dereference = values[7]
+            size_class = values[8]
             # Store metrics (excluding wait_time and total_time)
-            metrics = [wait_free, slab_alloc, slab_transfer, pointer_set, release_resource, local_dereference]
-            # wait_memory_free, slab_alloc, slab_transfer, pointer_set, release_resource, local_dereference
+            metrics = [wait_free, slab_alloc, slab_transfer, pointer_set, insert_global_list, release_resource, local_dereference]
             for i, metric in enumerate(metrics):
                 if wait_free == 0:
                     data_low[i].append(metric)
@@ -51,16 +49,18 @@ def calculate_statistics(data_low, data_high):
     print(f"Low Memory Load - Slab Alloc: {np.mean(data_low[1]):.2f} ± {np.std(data_low[1]):.2f}")
     print(f"Low Memory Load - Slab Transfer: {np.mean(data_low[2]):.2f} ± {np.std(data_low[2]):.2f}")
     print(f"Low Memory Load - Pointer Set: {np.mean(data_low[3]):.2f} ± {np.std(data_low[3]):.2f}")
-    print(f"Low Memory Load - Release Resource: {np.mean(data_low[4]):.2f} ± {np.std(data_low[4]):.2f}")
-    print(f"Low Memory Load - Local Dereference: {np.mean(data_low[5]):.2f} ± {np.std(data_low[5]):.2f}")
+    print(f"Low Memory Load - Insert Global List: {np.mean(data_low[4]):.2f} ± {np.std(data_low[4]):.2f}")
+    print(f"Low Memory Load - Release Resource: {np.mean(data_low[5]):.2f} ± {np.std(data_low[5]):.2f}")
+    print(f"Low Memory Load - Local Dereference: {np.mean(data_low[6]):.2f} ± {np.std(data_low[6]):.2f}")
 
     print("High Memory Load Breakdown number: ", len(data_high[0]))
     print(f"High Memory Load - Wait Memory Free: {np.mean(data_high[0]):.2f} ± {np.std(data_high[0]):.2f}")
     print(f"High Memory Load - Slab Alloc: {np.mean(data_high[1]):.2f} ± {np.std(data_high[1]):.2f}")
     print(f"High Memory Load - Slab Transfer: {np.mean(data_high[2]):.2f} ± {np.std(data_high[2]):.2f}")
     print(f"High Memory Load - Pointer Set: {np.mean(data_high[3]):.2f} ± {np.std(data_high[3]):.2f}")
-    print(f"High Memory Load - Release Resource: {np.mean(data_high[4]):.2f} ± {np.std(data_high[4]):.2f}")
-    print(f"High Memory Load - Local Dereference: {np.mean(data_high[5]):.2f} ± {np.std(data_high[5]):.2f}")
+    print(f"High Memory Load - Insert Global List: {np.mean(data_high[4]):.2f} ± {np.std(data_high[4]):.2f}")
+    print(f"High Memory Load - Release Resource: {np.mean(data_high[5]):.2f} ± {np.std(data_high[5]):.2f}")
+    print(f"High Memory Load - Local Dereference: {np.mean(data_high[6]):.2f} ± {np.std(data_high[6]):.2f}")
 
 def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_data_avg):
     # plt.rcParams['font.family'] = 'Times New Roman'
@@ -72,8 +72,8 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
     ax2 = fig.add_subplot(gs[1])
     
     # Define steps and colors
-    steps = ['Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Pointer Set', 'Release Resource', 'Local Dereference']
-    colors = ['#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600']
+    steps = ['Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Pointer Set', 'Insert Global List', 'Release Resource', 'Local Dereference']
+    colors = ['#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600', '#ff6e54']
 
     # Create custom legend patches
     legend_patches = [plt.Rectangle((0,0),1,1, facecolor=color) for color in colors]
@@ -104,9 +104,9 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
     for i, (mean, left) in enumerate(zip(o_means_low, o_cumsum_low)):
         ax1.barh(y_positions[1], mean, height=0.15, left=left, color=colors[i+1])
 
-    ax1.set_title('Swap-in Breakdown (Low Memory Usage)')
+    ax1.set_title('Swap-in Breakdown (Memory Not Full)')
     ax1.set_xlabel('Time (μs)')
-    ax1_x_limit = 100
+    ax1_x_limit = 25
     ax1.set_xlim(0, ax1_x_limit)
     ax1.set_xticks(np.arange(0, ax1_x_limit, 5))
     ax1.set_yticks(y_positions)
@@ -146,7 +146,7 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
 
     ax2.set_title('Swap-in Breakdown (Average)')
     ax2.set_xlabel('Time (μs)')
-    ax2_x_limit = 500
+    ax2_x_limit = 150
     ax2.set_xlim(0, ax2_x_limit)
     ax2.set_xticks(np.arange(0, ax2_x_limit, 20))
     ax2.set_yticks(y_positions)

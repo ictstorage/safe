@@ -20,6 +20,7 @@
 #include <vector>
 #include "mm/mm.hh"
 #include "mm/slab.hh"
+#include "mm/thread_slab_cache.hh"
 #include "net/net_resource.hh"
 
 namespace safe {
@@ -100,9 +101,9 @@ void dump_breakdown() {
                 continue;
             }
             auto breakdown = remote_dereference_breakdown_per_thread[j][i];
-            fprintf(fp, "%u %u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab,
+            fprintf(fp, "%u %u %u %u %u %u %u %u %u %d\n", breakdown.wait_other_thread_fetch_slab,
                 breakdown.wait_memory_free, breakdown.slab_allocation, breakdown.slab_transfer,
-                breakdown.pointer_set_local, breakdown.release_resource, breakdown.local_dereference, breakdown.total, breakdown.size_class);
+                breakdown.pointer_set_local, breakdown.put_slab_into_global_list, breakdown.release_resource, breakdown.local_dereference, breakdown.total, breakdown.size_class);
             line_written ++;
             if (line_written % 2000000 == 0) {
                 common::info("Dumping remote dereference breakdown, %d/%d", line_written, line_total);
@@ -333,12 +334,9 @@ void RemotablePointer::fetch_remote_object(uint64_t remote_slab_id, uint32_t off
     // Allocate a new object in threadlocal cache
     void *local_obj_addr = nullptr;
     uint32_t local_object_lkey = 0;
-    #if (BREAKDOWN_EXP)
-    auto start_allocation_time = std::chrono::high_resolution_clock::now();
-    auto last_allocation_time = start_allocation_time;
-    #endif
     while (!local_obj_addr) {
-        auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_);
+        mm::breakdown_memory_alloc alloc_breakdown;
+        auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_, &alloc_breakdown);
         local_obj_addr = obj_.ptr;
         local_object_lkey = obj_.lkey;
         if (local_obj_addr == nullptr) {
@@ -347,18 +345,23 @@ void RemotablePointer::fetch_remote_object(uint64_t remote_slab_id, uint32_t off
                 return;
             }
             #if (BREAKDOWN_EXP)
-            last_allocation_time = std::chrono::high_resolution_clock::now();
+                auto alloc_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc- alloc_breakdown.start_alloc);
+                breakdown.wait_memory_free += alloc_duration.count();
             #endif
+        } else {
+            #if (BREAKDOWN_EXP)
+                auto alloc_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc);
+                breakdown.slab_allocation += alloc_duration.count() - alloc_breakdown.wait_time;
+                breakdown.wait_memory_free += alloc_breakdown.wait_time;
+            #endif
+            break;
         }
     }
     // ==================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
-    auto cur = std::chrono::high_resolution_clock::now();
-    auto duration_wait = std::chrono::duration_cast<std::chrono::nanoseconds>(last_allocation_time - start_allocation_time);
-    breakdown.wait_memory_free += duration_wait.count();
-    auto duration_allocation = std::chrono::duration_cast<std::chrono::nanoseconds>(cur - last_allocation_time);
-    breakdown.slab_allocation += duration_allocation.count();
+        auto cur = std::chrono::high_resolution_clock::now();
     #endif
+    // ==================== Breakdown ==========================
 
     // Start transferring object
     int remote_node_id = slab_remote->get_node_id();
@@ -443,8 +446,8 @@ void RemotablePointer::fetch_remote_object(uint64_t remote_slab_id, uint32_t off
 
     // If slab empty, release remote slab
     if (slab_remote->is_empty()) {
-        auto __slab = mm::find_slab_and_remove(remote_slab_id);
-        DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
+        // auto __slab = mm::find_slab_and_remove(remote_slab_id);
+        // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
         mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
     }
     // ===================== Breakdown ==========================
@@ -529,32 +532,30 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     slab_remote->set_stat(mm::SlabStatus::TRANSFERRING);
     // Allocate a new slab in local
     mm::Slab *new_slab;
-    #if (BREAKDOWN_EXP)
-        auto start_allocation_time = std::chrono::high_resolution_clock::now();
-    #endif
     while (true) {
-        while (true) {
-            auto used_page_ratio = mm::l_pageheap->get_used_page_ratio();
-            if (used_page_ratio < 0.99) {
-                break;
-            }
-        }
         #if (BREAKDOWN_EXP)
-            auto last_allocation_time = std::chrono::high_resolution_clock::now();
+            mm::breakdown_memory_alloc alloc_breakdown;
+            new_slab = mm::l_thread_slab_cache->allocate_slab(slab_remote->get_size_class(), &alloc_breakdown);
+        #else
+            new_slab = mm::l_thread_slab_cache->allocate_slab(slab_remote->get_size_class());
         #endif
-        new_slab = mm::l_thread_slab_cache->allocate_slab(slab_remote->get_size_class());
+        // new_slab = mm::l_pageheap->allocate_slab(slab_remote->get_num_pages());
         if (new_slab != nullptr) {
             //=============================== Breakdown ==========================
             #if (BREAKDOWN_EXP)
-                cur = std::chrono::high_resolution_clock::now();
-                auto duration_wait = std::chrono::duration_cast<std::chrono::nanoseconds>(last_allocation_time - start_allocation_time);
-                auto duration_allocation = std::chrono::duration_cast<std::chrono::nanoseconds>(cur - last_allocation_time);
-                breakdown.wait_memory_free += duration_wait.count();
-                breakdown.slab_allocation += duration_allocation.count();
+                auto _time = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc);
+                auto wait_time = alloc_breakdown.wait_time;
+                auto slab_allocation_time = _time.count() - wait_time;
+                breakdown.slab_allocation += slab_allocation_time;
+                breakdown.wait_memory_free += wait_time;
             #endif
             // ============================== Breakdown ==========================
             break;
         }
+        #if (BREAKDOWN_EXP)
+            auto _time = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc);
+            breakdown.wait_memory_free += _time.count();
+        #endif
         if (check_timeout(start, remote_dereference_timeout)) {
             common::error("Allocate slab too long in remote dereference, page num: %d", slab_remote->get_num_pages());
             mm::l_pageheap->print_pageheap_slab_num();
@@ -562,8 +563,9 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             exit(1);
         }
     }
+    auto end_allocation_time = std::chrono::high_resolution_clock::now();
 
-    // new_slab->set_size_class(slab_m->get_size_class());
+    // new_slab->set_size_class(slab_remote->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
     // Swap in the slab
     int remote_node_id = slab_remote->get_node_id();
@@ -610,7 +612,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     // ============================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
     auto cur2 = std::chrono::high_resolution_clock::now();
-    auto duration_transfer = std::chrono::duration_cast<std::chrono::nanoseconds>(cur2 - cur);
+    auto duration_transfer = std::chrono::duration_cast<std::chrono::nanoseconds>(cur2 - end_allocation_time);
     breakdown.slab_transfer += duration_transfer.count();
     #endif
     // ============================== Breakdown ==========================
@@ -729,30 +731,37 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     auto slab_size_class = slab_remote->get_size_class();
     // Add slab back to global slab list
     mm::global_slab_cache.push_back_small_object_slab(slab_size_class, new_slab);
+
+    //================================ Breakdown ==========================
+    #if (BREAKDOWN_EXP)
+    auto cur4 = std::chrono::high_resolution_clock::now();
+    auto duration_put_back = std::chrono::duration_cast<std::chrono::nanoseconds>(cur4 - cur3);
+    breakdown.put_slab_into_global_list += duration_put_back.count();
+    #endif
+    // ============================== Breakdown ==========================
+
     // release remote slab
     mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
 
     //================================ Breakdown ==========================
     #if (BREAKDOWN_EXP)
-    auto cur4 = std::chrono::high_resolution_clock::now();
-    auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur4 - cur3);
-    breakdown.release_resource += duration.count();
+    auto cur5 = std::chrono::high_resolution_clock::now();
+    auto duration_release = std::chrono::duration_cast<std::chrono::nanoseconds>(cur5 - cur4);
+    breakdown.release_resource += duration_release.count();
     #endif
     // ============================== Breakdown ==========================
 
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
-    uint32_t local_dereference_timeout = 1000000; // 1s
-    // TODO: Why remote dereference time is so long?
-    // Track all dereference time more than 5s, and find the root cause
-    uint32_t remote_dereference_timeout = 10000000; // 2000 us
+    uint32_t local_dereference_timeout = 1000000;
+    uint32_t remote_dereference_timeout = 10000000;
     uint32_t max_snapshot_size_class = mm::size_map.get_size_class(1 * KiB) - 1;
     // start time us
     auto start = std::chrono::high_resolution_clock::now();
     int try_count = 0;
 #if (BREAKDOWN_EXP)
-    RemoteDereferenceBreakDown breakdown;
+    RemoteDereferenceBreakDown breakdown = {0, 0, 0, 0, 0, 0, 0};
     int if_remote_access = 0;
     auto function_start = start;
     if (UNLIKELY(breakdown_exp_stop__ == 1)) {
