@@ -6,10 +6,21 @@
 #include "mm/page.hh"
 #include "mm/pageheap.hh"
 #include "mm/slab.hh"
+#include "mm/thread_slab_cache.hh"
 #include <cstdint>
 #include <vector>
 
 namespace mm {
+
+struct RemoteObjectSlot {
+    uint64_t ptr;
+    uint32_t rkey;
+};
+
+struct ObjectAllocSlab {
+    Slab *slab;
+    uint32_t next_idx; // next allocated slot index
+};
 
 // Thread safe slab cache for remote pageheap
 class FarCache {
@@ -25,6 +36,10 @@ public:
     {
         for (uint32_t i = 0; i < size_class_num; i++) {
             batch_size_[i] = 1;
+        }
+
+        for (uint32_t i = 0; i < size_class_num; i++) {
+            cur_object_allocated_slabs_.push_back({nullptr, 0});
         }
 
         auto max_pages_num_per_size_class = max_cache_size_per_size_class / mm::page_size_;
@@ -69,11 +84,41 @@ public:
         return slab;
     }
 
+    RemoteObjectSlot allocate_object_with_rkey(uint32_t size_class) {
+        auto slab = cur_object_allocated_slabs_[size_class].slab;
+        auto next_idx = cur_object_allocated_slabs_[size_class].next_idx;
+        auto object_num_per_slab = mm::size_map.get_object_num_per_slab(size_class);
+        if (slab != nullptr || next_idx >= object_num_per_slab) {
+            // TODO: Old slab need to be managed
+            // auto old_slab = slab;
+            auto slab = allocate_slab(size_class);
+            if (slab == nullptr) {
+                return {0, 0};
+            }
+            cur_object_allocated_slabs_[size_class].slab = slab;
+            cur_object_allocated_slabs_[size_class].next_idx = 0;
+        }
+
+        // Get start address of the slab
+        auto slab_start_addr = reinterpret_cast<uint64_t>(cur_object_allocated_slabs_[size_class].slab->get_start_addr());
+        // Get the object address
+        auto object_addr = slab_start_addr + next_idx * mm::size_map.class_to_size(size_class);
+        // Update the next index
+        cur_object_allocated_slabs_[size_class].next_idx++;
+        // Get the remote key
+        auto rkey = cur_object_allocated_slabs_[size_class].slab->rkey;
+        // Mark the slot as used
+        cur_object_allocated_slabs_[size_class].slab->mark_slot(next_idx);
+        // Return the object address and remote key
+        return {object_addr, rkey};
+    }
+
 private:
 
     // small slab lists
     const uint32_t size_class_num_;
     std::vector<common::LinkedList<Slab*>> ordered_slab_lists_;
+    std::vector<ObjectAllocSlab> cur_object_allocated_slabs_; // Object will be allocated from this slab
     std::vector<uint32_t> batch_size_;
     std::vector<int> max_slab_num_per_size_class_;
     PageHeap *pageheap_;
