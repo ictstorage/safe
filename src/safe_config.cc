@@ -2,6 +2,7 @@
 #include "api/pointer.hh"
 #include "common/debug_info.hh"
 #include "common/string_util.hh"
+#include "mm/page.hh"
 #include <cstdlib>
 #include <infiniband/verbs_exp.h>
 #include <iostream>
@@ -50,6 +51,7 @@ void SafeConfig::add_options() {
     add_option('r', "remote_capacity", "Capacity of remote memory", true, 4);
     add_option('f', "trace_file", "Trace name for testing", true, 5);
     add_option('g', "granularity", "Swap-in granularity", true, 6);
+    add_option('z', "object_size", "Object size", true, 7);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -191,9 +193,26 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
             }
             break;
         }
-        default:
+        case 7: {
+            if (cur_arg == "") {
+                common::error("Object size is empty");
+                std::exit(1);
+            }
+            test_config.obj_size = std::stoi(cur_arg);
+            if (test_config.obj_size > 256 * KiB) {
+                common::error("Not support object size larger than 256KiB yet :(, because we only implemented allocate object within size class");
+                std::exit(1);
+            }
+            if (test_config.obj_size < 512) {
+                common::error("Only object size larger than 512 bytes can be swapped out, this can be changed in evicting.cc:min_evicting_size");
+                std::exit(1);
+            }
+            break;
+        }
+        default:{
             common::error("Unknown option");
             std::exit(1);
+        }
     }
 }
 

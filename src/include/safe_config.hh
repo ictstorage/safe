@@ -22,6 +22,7 @@ class TestConfig {
 public:
     int thread_num  = 1;
     std::string trace_file_name = "";
+    int obj_size = 0; // Used for equal object size tests
 };
 
 extern TestConfig test_config;
