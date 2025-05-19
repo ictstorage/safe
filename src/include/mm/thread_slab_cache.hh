@@ -18,6 +18,12 @@ struct Object {
     uint32_t lkey;
 };
 
+struct breakdown_memory_alloc {
+    uint64_t wait_time;
+    std::chrono::high_resolution_clock::time_point start_alloc;
+    std::chrono::high_resolution_clock::time_point end_alloc;
+};
+
 // Thread safe slab cache for small objects
 class ThreadSlabCache {
 public:
@@ -67,11 +73,11 @@ public:
     // are reclaimed.
     // Need a timeout if call this function in a loop.
     void *allocate_object(uint32_t size_class);
-    Object allocate_object_with_lkey(uint32_t size_class);
+    Object allocate_object_with_lkey(uint32_t size_class, breakdown_memory_alloc *breakdown = nullptr);
 
     void *allocate_object_from_local(uint32_t size_class);
     void deallocate_object(uint32_t size_class, void *ptr);
-    Slab *allocate_slab(uint32_t size_class);
+    Slab *allocate_slab(uint32_t size_class, breakdown_memory_alloc *breakdown = nullptr);
 
 private:
     struct LastPosition {
@@ -96,7 +102,7 @@ private:
     // Allocate object from thread slab cache only
     Object allocate_object_locally(uint32_t size_class);
 
-    Slab *allocate_slab_from_pageheap(uint32_t size_class);
+    Slab *allocate_slab_from_pageheap(uint32_t size_class, breakdown_memory_alloc *breakdown = nullptr);
 };
 
 } // namespace mm

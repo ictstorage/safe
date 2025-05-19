@@ -44,14 +44,13 @@ void PageHeap::stat_check() {
 
 Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     pthread_spin_lock(&pageheap_lock);
-    #if (BREAKDOWN_RELEASE_SLAB)
-        // std::chrono::time_point<std::chrono::high_resolution_clock> start;
-        // if (node_id_ == -1 && safe::eval == 1) {
-        //     start = std::chrono::high_resolution_clock::now();
-        // }
-    #endif
     if (used_pages_ + num_pages > max_pages_usage_) {
-        // pthread_spin_unlock(&pageheap_lock);
+        pthread_spin_unlock(&pageheap_lock);
+        #if (BREAKDOWN_RELEASE_SLAB)
+            if (node_id_ == -1 && safe::eval == 1) {
+                batch_alloc_slab_failed_times ++;
+            }
+        #endif
         return nullptr;
     }
     stat_check();
@@ -77,10 +76,7 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
             pthread_spin_unlock(&pageheap_lock);
             #if (BREAKDOWN_RELEASE_SLAB)
                 if (node_id_ == -1 && safe::eval == 1) {
-                    // auto end1 = std::chrono::high_resolution_clock::now();
-                    // auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end1 - start);
-                    // alloc_slab_failed_times ++;
-                    // alloc_slab_failed += duration.count();
+                    batch_alloc_slab_failed_times++;
                 }
             #endif
             return nullptr;
@@ -105,10 +101,7 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
     pthread_spin_unlock(&pageheap_lock);
     #if (BREAKDOWN_RELEASE_SLAB)
         if (node_id_ == -1 && safe::eval == 1) {
-            // auto end1 = std::chrono::high_resolution_clock::now();
-            // auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end1 - start);
-            // alloc_slab_success_times ++;
-            // alloc_slab_success += duration.count();
+            batch_alloc_slab_success_times++;
         }
     #endif
     return slab;
@@ -122,6 +115,16 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
         //     start = std::chrono::high_resolution_clock::now();
         // }
     #endif
+    if (used_pages_ + num_pages > max_pages_usage_) {
+        pthread_spin_unlock(&pageheap_lock);
+        #if (BREAKDOWN_RELEASE_SLAB)
+            if (node_id_ == -1 && safe::eval == 1) {
+                batch_alloc_slab_failed_times++;
+            }
+        #endif
+        return;
+    }
+
     stat_check();
     if (slab_nums * num_pages + used_pages_ > max_pages_usage_) {
         auto available_pages = max_pages_usage_ - used_pages_;
