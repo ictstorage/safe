@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include "mm/mm.hh"
+#include "mm/thread_slab_cache.hh"
 
 namespace mm {
 

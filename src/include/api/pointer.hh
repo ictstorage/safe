@@ -21,6 +21,7 @@ struct RemoteDereferenceBreakDown {
     uint32_t slab_allocation = 0;
     uint32_t slab_transfer = 0;
     uint32_t pointer_set_local = 0;
+    uint32_t put_slab_into_global_list = 0;
     uint32_t release_resource = 0;
     uint32_t local_dereference = 0;
     uint32_t total;

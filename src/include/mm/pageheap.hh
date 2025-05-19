@@ -148,7 +148,8 @@ private:
     // Defined in Carbink Paper.
     const uint32_t first_level_bit = 20;
     const uint32_t second_level_bit = 15;
-    const uint32_t search_mem_limit_for_merge = 16 * 1024 * 1024; // 2MB
+    // const uint32_t search_mem_limit_for_merge = 2 * 1024 * 1024; // 2MB
+    const uint32_t search_mem_limit_for_merge = 256 * 1024;
     PageMap pagemap; // read without lock, write requires lock
 
     // Record the mmaped area.

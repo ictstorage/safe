@@ -7,11 +7,9 @@
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
 #include "swap/ec_stripe.hh"
-#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <pthread.h>
-#include <unordered_map>
 #include <vector>
 
 #define BREAKDOWN_EXP 0
