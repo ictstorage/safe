@@ -7,6 +7,7 @@
 #include "mm/pageheap.hh"
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
+#include "mm/mm.hh"
 #include <cstdint>
 #include <vector>
 
@@ -14,11 +15,14 @@ namespace mm {
 
 struct RemoteObjectSlot {
     uint64_t ptr;
-    uint32_t rkey;
+    Slab *slab = nullptr;
+    uint64_t slab_id;
+    uint32_t slot_idx;
 };
 
 struct ObjectAllocSlab {
     Slab *slab;
+    uint64_t slab_id; // remote slab id
     uint32_t next_idx; // next allocated slot index
 };
 
@@ -93,16 +97,23 @@ public:
             // auto old_slab = slab;
             auto slab = allocate_slab(size_class);
             if (slab == nullptr) {
-                return {0, 0};
+                return {0, nullptr, 0, 0};
             }
             cur_object_allocated_slabs_[size_class].slab = slab;
             cur_object_allocated_slabs_[size_class].next_idx = 0;
+            // Allocate a remote_slab_id for the slab
+            auto new_remote_slab_id = get_new_remote_slab_id();
+            add_slab_to_map(new_remote_slab_id, slab);
+            cur_object_allocated_slabs_[size_class].slab_id = new_remote_slab_id;
+            slab->set_size_class(size_class);
+            slab->set_stat(SlabStatus::REMOTE);
         }
 
         // Get start address of the slab
         auto slab_start_addr = reinterpret_cast<uint64_t>(cur_object_allocated_slabs_[size_class].slab->get_start_addr());
         // Get the object address
         auto object_addr = slab_start_addr + next_idx * mm::size_map.class_to_size(size_class);
+        auto slab_idx = next_idx;
         // Update the next index
         cur_object_allocated_slabs_[size_class].next_idx++;
         // Get the remote key
@@ -110,7 +121,7 @@ public:
         // Mark the slot as used
         cur_object_allocated_slabs_[size_class].slab->mark_slot(next_idx);
         // Return the object address and remote key
-        return {object_addr, rkey};
+        return {object_addr, cur_object_allocated_slabs_[size_class].slab, cur_object_allocated_slabs_[size_class].slab_id, slab_idx};
     }
 
 private:

@@ -2,6 +2,7 @@
 #define __EC_STRIPE_HH__
 
 #include "common/macros.hh"
+#include "mm/slab.hh"
 #include <cstddef>
 #include <cstdint>
 #include <isa-l/erasure_code.h>
@@ -19,7 +20,6 @@ constexpr int ec_m = ec_k + ec_p;
 
 extern unsigned char *encode_matrix, *decode_matrix;
 extern unsigned char *invert_matrix, *g_tbls;
-extern pthread_spinlock_t ec_stripe_lock;
 
 static inline void ec_init() {
     encode_matrix = new unsigned char[KMAX * MMAX];
@@ -29,23 +29,46 @@ static inline void ec_init() {
 
     gf_gen_cauchy1_matrix(encode_matrix, ec_m, ec_k);
     ec_init_tables(ec_k, ec_p, &encode_matrix[ec_k * ec_k], g_tbls);
-
-    pthread_spin_init(&ec_stripe_lock, PTHREAD_PROCESS_PRIVATE);
 }
 
-class ECStripe {
-public:
-    ECStripe(uint64_t *slab_ids);
-    ~ECStripe();
-    DISALLOW_COPY_AND_MOVE(ECStripe);
+using stripe_id_t = uint64_t;
 
+// Every stripe has ec_k + ec_p slabs
+// Used for cross-coding
+class SlabStripe {
+public:
+    SlabStripe(uint64_t *slab_ids);
+    ~SlabStripe();
+    DISALLOW_COPY_AND_MOVE(SlabStripe);
+
+private:
     uint8_t stripe_holes;
-    uint64_t stripe_id;
+    stripe_id_t stripe_id;
     uint64_t slabs_id[ec_m];
 };
 
-extern std::unordered_map<uint64_t, ECStripe *> *slabid_to_stripe_map;
+// Every stripe has ec_k + ec_p objects
+// Used for self-coding
+// Stripe pointer will be stored in Slab Metadata
+class ObjectStripe {
+public:
+    ObjectStripe(int object_num, uint32_t *objects_offset, int parity_num, uint32_t *parity_offset, mm::Slab **slabs);
+    ~ObjectStripe();
+    DISALLOW_COPY_AND_MOVE(ObjectStripe);
 
+    // Get stripe id
+    stripe_id_t get_stripe_id() const {
+        return stripe_id;
+    }
+
+private:
+    stripe_id_t stripe_id;
+    uint32_t object_offset[ec_k];
+    uint32_t parity_offset[ec_p];
+    uint64_t slabs_id[ec_m];
+};
+
+ObjectStripe *object_stripe_lookup(stripe_id_t stripe_id);
 
 } // namespace ec
 #endif // __EC_STRIPE_HH__
