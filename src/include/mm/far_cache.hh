@@ -96,8 +96,6 @@ public:
         auto next_idx = cur_object_allocated_slabs_[size_class].next_idx;
         auto object_num_per_slab = mm::size_map.get_object_num_per_slab(size_class);
         if (slab == nullptr || next_idx >= object_num_per_slab) {
-            // TODO: Old slab need to be managed
-            // auto old_slab = slab;
             auto slab_new = allocate_slab(size_class);
             if (slab_new == nullptr) {
                 return {0, nullptr, 0, 0};
@@ -122,6 +120,11 @@ public:
         }
         // Update the next index
         cur_object_allocated_slabs_[size_class].next_idx++;
+        if (slot_idx == object_num_per_slab - 1) {
+            // TODO: Old slab need to be managed
+            // Put the old slab back to list
+            slab->set_stat(SlabStatus::REMOTE);
+        }
         // Get the remote key
         auto rkey = cur_object_allocated_slabs_[size_class].slab->rkey;
         // Mark the slot as used

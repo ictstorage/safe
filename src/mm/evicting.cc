@@ -298,7 +298,7 @@ void Evicting::self_coding(Slab *slab) {
         for (int i = 0; i < ec::ec_m; i++) {
             remote_slots[i] = evicting_instance->far_cache[i]->allocate_object_with_rkey(remote_split_size_class);
             if (remote_slots[i].ptr == 0) {
-                common::error("Failed to allocate remote object from node id: %d", i);
+                common::error("Failed to allocate remote object from node id: %d, ip : %s", i, net::g_net_res->remote_ips[i].c_str());
                 DEBUG_PANIC("Failed to allocate remote object");
                 exit(1);
             }

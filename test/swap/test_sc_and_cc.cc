@@ -68,8 +68,8 @@ void test_func(int tid, int threads_num, int obj_size) {
     }
 
     // Start the test
-    while(true){
-        // If the key is already in the hashmap
+    while(exit_flag == 0) {
+        // Randomly dereference an object
         int idx = rand() % obj_nums;
         auto ptr = object_ptrs[idx];
         if (ptr != nullptr) {
@@ -126,10 +126,11 @@ int main(int argc, char **argv) {
             auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
             common::info("Dereference throughput: %f kops", bandwidth);
             mm::l_pageheap->print_breakdown();
-            if (duration.count() > 60 * 1000) {
+            if (duration.count() > 30 * 1000) {
                 common::info("[FINAL] Throughput: %f kops", bandwidth);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
+                exit_flag = 1;
                 break;
             }
             if (duration.count() > 600 * 1000) {

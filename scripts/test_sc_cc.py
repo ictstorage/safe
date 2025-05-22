@@ -6,19 +6,15 @@ from remote.start_mn_nohup import kill_all_mn_runtime
 
 def run_experiments():
     # Configuration
-    object_sizes = ['8KiB', '16KiB', '32KiB']
+    object_sizes = ['16KiB', '32KiB', '64KiB', '96KiB', '128KiB']
     borders = ['512B', '1MiB']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
         "./build/test/swap/test_sc_and_cc",
-        "-c", "1GiB", "-r", "250GiB", "-t", "32", "-g", "object"
+        "-c", "1GiB", "-r", "300GiB", "-t", "32", "-g", "object"
     ]
-
-    # Regex to capture throughput from lines like "[FINAL] Throughput: X.Y kops"
-    # It captures the floating point number.
-    throughput_regex = re.compile(r"^\[FINAL\] Throughput: (\d+\.?\d*) kops")
 
     print("[EXP]Starting experiments...")
     print("=" * 40)
@@ -75,9 +71,11 @@ def run_experiments():
                 # Extract throughput from stdout
                 throughput = None
                 for line in process.stdout.splitlines():
-                    match = throughput_regex.search(line)
-                    if match:
-                        throughput_value_str = match.group(1)
+                    # Search if the line contains word "FINAL" and "throughput"
+                    if "[FINAL]" in line and "Throughput" in line:
+                        # Extract the throughput value splitting by spaces
+                        # and taking the last part
+                        throughput_value_str = line.split()[-2]
                         try:
                             throughput = float(throughput_value_str)
                             print(f"[EXP]Extracted throughput: {throughput:.2f} kops")
