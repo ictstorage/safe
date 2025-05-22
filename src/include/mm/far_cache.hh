@@ -1,6 +1,8 @@
 #ifndef FAR_CACHE_HH
 #define FAR_CACHE_HH
 
+#include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "common/macros.hh"
 #include "common/normal_list.hh"
 #include "mm/page.hh"
@@ -9,6 +11,7 @@
 #include "mm/thread_slab_cache.hh"
 #include "mm/mm.hh"
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace mm {
@@ -92,36 +95,39 @@ public:
         auto slab = cur_object_allocated_slabs_[size_class].slab;
         auto next_idx = cur_object_allocated_slabs_[size_class].next_idx;
         auto object_num_per_slab = mm::size_map.get_object_num_per_slab(size_class);
-        if (slab != nullptr || next_idx >= object_num_per_slab) {
+        if (slab == nullptr || next_idx >= object_num_per_slab) {
             // TODO: Old slab need to be managed
             // auto old_slab = slab;
-            auto slab = allocate_slab(size_class);
-            if (slab == nullptr) {
+            auto slab_new = allocate_slab(size_class);
+            if (slab_new == nullptr) {
                 return {0, nullptr, 0, 0};
             }
-            cur_object_allocated_slabs_[size_class].slab = slab;
-            cur_object_allocated_slabs_[size_class].next_idx = 0;
+            cur_object_allocated_slabs_[size_class].slab = slab = slab_new;
+            cur_object_allocated_slabs_[size_class].next_idx = next_idx = 0;
             // Allocate a remote_slab_id for the slab
             auto new_remote_slab_id = get_new_remote_slab_id();
-            add_slab_to_map(new_remote_slab_id, slab);
+            add_slab_to_map(new_remote_slab_id, slab_new);
             cur_object_allocated_slabs_[size_class].slab_id = new_remote_slab_id;
-            slab->set_size_class(size_class);
-            slab->set_stat(SlabStatus::REMOTE);
         }
 
+        DEBUG_ASSERT(slab, "Slab is null");
         // Get start address of the slab
-        auto slab_start_addr = reinterpret_cast<uint64_t>(cur_object_allocated_slabs_[size_class].slab->get_start_addr());
+        auto slab_start_addr = reinterpret_cast<uint64_t>(slab->get_start_addr());
         // Get the object address
         auto object_addr = slab_start_addr + next_idx * mm::size_map.class_to_size(size_class);
-        auto slab_idx = next_idx;
+        auto slot_idx = next_idx;
+        // Debugging
+        {
+            DEBUG_ASSERT(slot_idx != object_num_per_slab, "Slab index should not be equal to object num per slab");
+        }
         // Update the next index
         cur_object_allocated_slabs_[size_class].next_idx++;
         // Get the remote key
         auto rkey = cur_object_allocated_slabs_[size_class].slab->rkey;
         // Mark the slot as used
-        cur_object_allocated_slabs_[size_class].slab->mark_slot(next_idx);
+        slab->mark_slot(next_idx);
         // Return the object address and remote key
-        return {object_addr, cur_object_allocated_slabs_[size_class].slab, cur_object_allocated_slabs_[size_class].slab_id, slab_idx};
+        return {object_addr, slab, cur_object_allocated_slabs_[size_class].slab_id, slot_idx};
     }
 
 private:
