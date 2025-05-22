@@ -1,20 +1,37 @@
-from remote_cmd_exe import RemoteCommandExecutor
-from remote_prerequisites import check_remote_prerequisites
-from kill_all import kill_processes_on_server
+from remote.remote_cmd_exe import RemoteCommandExecutor
+from remote.remote_prerequisites import check_remote_prerequisites
+from remote.kill_all import kill_processes_on_server
 import os
 
-def start_mn_runtime(server_ip, cpu_param, mem_param):
+def start_mn_runtime(server_ip, cpu_param, mem_param, quiet):
     """
     Args:
         server_ip: Remote server IP address
         cpu_param: CPU parameter for numactl
         mem_param: Memory parameter for numactl
     """
-    kill_processes_on_server(server_ip, "safe_mn_runtime")
+    kill_processes_on_server(server_ip, "safe_mn_runtime", quiet)
     executor = RemoteCommandExecutor(server_ip)
     executor.execute_async(f"numactl {cpu_param} {mem_param} ./safe/build/mn/safe_mn_runtime safe/rdma_config.json")
 
-def main():
+def kill_all_mn_runtime(quiet=0):
+    # Read remote_ips.txt
+    remote_ip_list = []
+    try:
+        with open("remote_ips.txt", "r") as f:
+            for line in f:
+                ip = line.strip()
+                if ip:  # Only add non-empty lines
+                    remote_ip_list.append(ip)
+    except FileNotFoundError:
+        print("Error: remote_ips.txt file not found")
+    except Exception as e:
+        print(f"Error reading remote_ips.txt: {e}")
+
+    for ip in remote_ip_list:
+        kill_processes_on_server(ip, "safe_mn_runtime", quiet)
+
+def start_all_mn_runtime(quiet=0):
     # Read remote_ips.txt
     remote_ip_list = []
     try:
@@ -65,9 +82,6 @@ def main():
 
     for i, ip in enumerate(ip_list):
         try:
-            start_mn_runtime(ip, cpu_param_list[i], mem_param_list[i])
+            start_mn_runtime(ip, cpu_param_list[i], mem_param_list[i], quiet)
         except Exception as e:
             print(f"Error starting MN runtime on {ip}: {e}")
-
-if __name__ == "__main__":
-    main()

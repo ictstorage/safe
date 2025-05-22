@@ -2,45 +2,51 @@ import subprocess
 import sys
 import os
 import time
-from remote_cmd_exe import RemoteCommandExecutor
+from remote.remote_cmd_exe import RemoteCommandExecutor
 
 #!/usr/bin/env python3
 
 
-def kill_processes_on_server(server, process_name="safe_mn_runtime"):
+def kill_processes_on_server(server, process_name="safe_mn_runtime", quiet=0):
 
     executor = RemoteCommandExecutor(server)
 
     """Kill all processes matching process_name on the server"""
-    print(f"\n{'=' * 50}")
-    print(f"Processing server: {server}")
-    print(f"{'=' * 50}")
+    if (quiet == 0):
+        print(f"\n{'=' * 50}")
+        print(f"Processing server: {server}")
+        print(f"{'=' * 50}")
     
     # SSH command to find and kill processes
     # Send pgrep -f {process_name} to find all processes matching the name
     ret, stdout, stderr = executor.execute_sync(f"pgrep -f {process_name}")
     if stdout.strip() == "":
-        print(f"No {process_name} processes found.")
+        if quiet == 0:
+            print(f"No {process_name} processes found.")
         return True
     pids = stdout.strip().split("\n")
     # If no processes are found, exit with status 0
     if not pids:
-        print(f"No {process_name} processes found.")
+        if quiet == 0:
+            print(f"No {process_name} processes found.")
         return True
     # Otherwise, kill each process with kill -9
     for pid in pids:
-        print(f"Killing process {pid}...")
+        if quiet == 0:
+            print(f"Killing process {pid}...")
         ret, stdout, stderr = executor.execute_sync(f"kill -9 {pid}")
         if ret == 0:
-            print(f"Successfully killed process {pid}")
+            if quiet == 0:
+                print(f"Process {pid} killed successfully.")
         else:
             print(f"Failed to kill process {pid}.")
 
     # Verify that all processes were killed
     ret, stdout, stderr = executor.execute_sync(f"pgrep -f {process_name}")
     if stdout == "":
-        print(f"All {process_name} processes have been killed.")
-        print(f"{'=' * 50}")
+        if quiet == 0:
+            print(f"All {process_name} processes have been killed.")
+            print(f"{'=' * 50}")
         return True
     else:
         print(f"Failed to kill all {process_name} processes.")
