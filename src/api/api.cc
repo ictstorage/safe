@@ -12,6 +12,7 @@
 #include "safe_config.hh"
 #include "swap/ec_stripe.hh"
 #include <chrono>
+#include <climits>
 #include <mutex>
 #include <pthread.h>
 #include <thread>
@@ -65,7 +66,7 @@ void safe_init(int argc, char **argv) {
     }
 
     global_pointer_init(test_config.thread_num);
-    mm::global_init_evicting(config->evict_threads_num);
+    mm::global_init_evicting(config->evict_threads_num, config->min_evicting_size, config->border_size);
     mm::init_slab_map();
 
     // Start filtering threads
@@ -80,7 +81,7 @@ void safe_init(int argc, char **argv) {
     // Start evicting thread
     if (!local_only) {
         for (int i = 0; i < config->evict_threads_num; i++) {
-            evicting_threads.push_back(std::thread(mm::Evicting::evicting_execute, config->min_evicting_size));
+            evicting_threads.push_back(std::thread(mm::Evicting::evicting_execute));
         }
     }
 }

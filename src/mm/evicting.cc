@@ -10,6 +10,7 @@
 #include "mm/slab.hh"
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -25,6 +26,26 @@
 
 namespace mm {
 
+int border_size_class_ = 1000;
+int min_evicting_size_class_ = 0;
+
+void evict_config(int border_size, int min_evicting_size) {
+    auto largest_size_class = size_map.get_size_class_num() - 1;
+    auto largest_size = size_map.class_to_size(largest_size_class);
+    if (border_size > largest_size) {
+        border_size_class_ = largest_size_class;
+    } else {
+        border_size_class_ = size_map.get_size_class(border_size);
+    }
+    min_evicting_size_class_ = size_map.get_size_class(min_evicting_size);
+}
+
+CodingMethod coding_method(int size_class) {
+    if (size_class < border_size_class_) {
+        return CodingMethod::CROSS_CODING;
+    }
+    return CodingMethod::SELF_CODING;
+}
 #if (BREAKDOWN_EVICTING)
     struct EvictingTimeCosumption {
         uint64_t wait_filtering = 0;
@@ -53,7 +74,9 @@ namespace mm {
     int evicting_breakdown_thread_num;
 #endif
 
-void global_init_evicting(int thread_num) {
+void global_init_evicting(int thread_num, int min_evicting_size, int border_size) {
+    // Set the border size and min evicting size
+    evict_config(border_size, min_evicting_size);
     #if (BREAKDOWN_EVICTING)
         #if (BREAKDOWN_EXP)
             DEBUG_PANIC("Turn off BREAKDOWN_EXP if you want to use BREAKDOWN_EVICTING");
@@ -133,11 +156,10 @@ void dump_evicting_breakdown() {
 thread_local Evicting *evicting_instance = nullptr;
 volatile int evicting_termination = 0;
 
-void Evicting::evicting_execute(int min_evicting_size) {
+void Evicting::evicting_execute() {
     safe::safe_mutator_register(1);
     thread_init_evicting();
     int max_batch_num_ = 256;
-    int min_evicting_size_class = size_map.get_size_class(min_evicting_size);
     evicting_instance = new Evicting(max_batch_num_);
     for (int i = 0; i < ec::ec_p; i++) {
         auto slab = l_pageheap->allocate_slab(size_map.class_to_pages(size_map.get_size_class_num() - 1));
@@ -166,7 +188,7 @@ void Evicting::evicting_execute(int min_evicting_size) {
         }
         int evicted_pages_amount = 0;
         // auto evicted_pages_amount = evicting_instance->evict_cold_slabs(min_evicting_size_class);
-        for (int i = size_map.get_size_class_num() - 1; i >= min_evicting_size_class; i--) {
+        for (int i = size_map.get_size_class_num() - 1; i >= min_evicting_size_class_; i--) {
             auto evicted_pages = evicting_instance->evicting_one_size_class(i);
             evicted_pages_amount += evicted_pages;
             if (evicting_termination) {
@@ -190,7 +212,7 @@ void Evicting::evicting_execute(int min_evicting_size) {
             #if (BREAKDOWN_EVICTING)
                 auto start_evicting_non_cold_slabs= std::chrono::high_resolution_clock::now();
             #endif
-            evicting_instance->evict_non_cold_slabs(min_evicting_size_class);
+            evicting_instance->evict_non_cold_slabs(min_evicting_size_class_);
             #if (BREAKDOWN_EVICTING)
                 auto end_evicting_non_cold_slabs= std::chrono::high_resolution_clock::now();
                 auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_evicting_non_cold_slabs - start_loop);
@@ -202,85 +224,258 @@ void Evicting::evicting_execute(int min_evicting_size) {
     safe::safe_mutator_unregister();
 }
 
-/*
-    1. Find the largest k-slabs-set from the global slab list
-    2. Evict the slab to remote node
-    3. Check if free page ratio is lower than 0.9
-    4. if yes, return
-*/
-int Evicting::evict_cold_slabs(int min_evicting_size_class) {
-    int evicted_limit = 512 * MiB / mm::page_size_;
-    int evicted_pages = 0;
-    while (true) {
-        if (evicting_termination) {
-            return evicted_pages;
-        }
 
-        int batch_num = ec::ec_k;
-        auto res = 0;
-        int size_class = size_map.get_size_class_num();
-        for (int i = size_map.get_size_class_num() - 1; i >= min_evicting_size_class; i--) {
-            res = global_slab_cache.batch_remove_tail_cold_small_object_slab(i, batch_num, cold_slabs_batch);
-            if (res) {
-                size_class = i;
-                break;
-            }
-        }
-        if (!res) {
-            return evicted_pages;
-        }
-        Slab *slabs[ec::ec_m];
-        Slab *remote_slabs[ec::ec_m];
-        uint64_t remote_slab_id[ec::ec_m];
-        auto page_num = cold_slabs_batch[0]->get_num_pages();
-        DEBUG_ASSERT(size_class == cold_slabs_batch[0]->get_size_class(), "Size class should be the same");
-        // Allocate remote slabs
-        for (int i = 0; i < ec::ec_m; i++) {
-            if (i < ec::ec_k) {
-                slabs[i] = cold_slabs_batch[i];
-            } else {
-                slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
-            }
-
-            // auto remote_slab = r_pageheaps[i]->allocate_slab(page_num);
-            auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(size_class);
-            if (remote_slab == nullptr) {
-                common::error("Failed to allocate remote slab from node id: %d", i);
-                for (int i = 0; i < ec::ec_m; i++) {
-                    common::error("Remote pageheap free page num: %d", r_pageheaps[i]->get_free_page_num());
-                }
-                DEBUG_PANIC("Failed to allocate remote slab");
-                exit(1);
-            }
-            auto r_slab_id = get_new_remote_slab_id();
-            add_slab_to_map(r_slab_id, remote_slab);
-            remote_slabs[i] = remote_slab;
-            remote_slab_id[i] = r_slab_id;
-        }
-        DEBUG_ASSERT(remote_slabs[0], "Remote slab should not be null");
-        // Evict cold slabs to remote node
-        evict_cold_slabs_set(slabs, remote_slabs, remote_slab_id);
-        // Update the slab status
-        for (int i = 0; i < ec::ec_k; i++) {
-            auto slab = cold_slabs_batch[i];
-            auto remote_slab = remote_slabs[i];
-            remote_slab->set_stat(SlabStatus::REMOTE);
-            // Return the slab to pageheap
-            l_pageheap->release_slab(slab);
-        }
-        for (int i = ec::ec_k; i < ec::ec_m; i++) {
-            auto remote_slab = remote_slabs[i];
-            remote_slab->set_stat(SlabStatus::PARITY);
-        }
-        auto used_page_ratio = l_pageheap->get_used_page_ratio();
-        evicted_pages += ec::ec_k * page_num;
-        if (evicted_pages >= evicted_limit || used_page_ratio < 0.7) {
-            break;
-        }
+void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
+    if (slab_num != ec::ec_k) {
+        common::error("Slab num should be equal to k");
+        DEBUG_PANIC("Slab num should be equal to k");
+        exit(1);
     }
-    return evicted_pages;
+    // Allocate remote slabs
+    Slab *remote_slabs[ec::ec_m];
+    uint64_t remote_slab_id[ec::ec_m];
+    auto page_num = local_slabs[0]->get_num_pages();
+    Slab *slabs[ec::ec_m];
+
+    for (int i = 0; i < ec::ec_k; i++) {
+        slabs[i] = local_slabs[i];
+    }
+    for (int i = 0; i < ec::ec_p; i++) {
+        slabs[i + ec::ec_k] = evicting_instance->parity_slabs[i];
+    }
+
+    // Allocate remote slabs
+    for (int i = 0; i < ec::ec_m; i++) {
+        auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(local_slabs[0]->get_size_class());
+        if (remote_slab == nullptr) {
+            common::error("Failed to allocate remote slab from node id: %d", i);
+            DEBUG_PANIC("Failed to allocate remote slab");
+            exit(1);
+        }
+        auto r_slab_id = get_new_remote_slab_id();
+        add_slab_to_map(r_slab_id, remote_slab);
+        remote_slabs[i] = remote_slab;
+        remote_slab_id[i] = r_slab_id;
+    }
+
+    evict_cold_slabs_set(slabs, remote_slabs, remote_slab_id);
+
+    // Update remote slab status
+    for (int i = 0; i < ec::ec_k; i++) {
+        auto remote_slab = remote_slabs[i];
+        remote_slab->set_stat(SlabStatus::REMOTE);
+    }
+
+    for (int i = ec::ec_k; i < ec::ec_m; i++) {
+        auto remote_slab = remote_slabs[i];
+        remote_slab->set_stat(SlabStatus::PARITY);
+    }
 }
 
+void Evicting::self_coding(Slab *slab) {
+    // For every objects on Slab, we split the object into k pieces
+    // and store the k pieces in k different remote objects
+    auto object_num = size_map.get_object_num_per_slab(slab->get_size_class());
+    auto object_size_class = slab->get_size_class();
+    auto object_size = size_map.class_to_size(object_size_class);
+    auto remote_split_size = object_size / ec::ec_k;
+    auto remote_split_size_class = size_map.get_size_class(remote_split_size);
+    auto slab_start_addr = (uint64_t)slab->get_start_addr();
+    void *local_parity_buffer[ec::ec_p];
+    uint32_t parity_lkeys[ec::ec_p];
+    for (int i = 0; i < ec::ec_p; i++) {
+        local_parity_buffer[i] = evicting_instance->parity_slabs[i]->get_start_addr();
+        parity_lkeys[i] = evicting_instance->parity_slabs[i]->lkey;
+    }
+
+    for (int slot_idx = 0; slot_idx < object_num; slot_idx++) {
+        if (slab->test_slot(slot_idx) == 0) {
+            // This slot is not used, skip it
+            continue;
+        }
+        RemoteObjectSlot remote_slots[ec::ec_m];
+        memset(remote_slots, 0, sizeof(RemoteObjectSlot) * ec::ec_m);
+        for (int i = 0; i < ec::ec_m; i++) {
+            remote_slots[i] = evicting_instance->far_cache[i]->allocate_object_with_rkey(remote_split_size_class);
+            if (remote_slots[i].ptr == 0) {
+                common::error("Failed to allocate remote object from node id: %d", i);
+                DEBUG_PANIC("Failed to allocate remote object");
+                exit(1);
+            }
+        }
+
+        // Allocate a new stripe
+        uint32_t objects_offset[ec::ec_k];
+        uint32_t parity_offset[ec::ec_p];
+        Slab *remote_slabs[ec::ec_m];
+        for (int i = 0; i < ec::ec_k; i++) {
+            objects_offset[i] = remote_slots[i].slot_idx;
+            remote_slabs[i] = remote_slots[i].slab;
+        }
+
+        for (int i = ec::ec_k; i < ec::ec_m; i++) {
+            parity_offset[i - ec::ec_k] = remote_slots[i].slot_idx;
+            remote_slabs[i] = remote_slots[i].slab;
+        }
+
+        auto new_stripe = new ec::ObjectStripe(ec::ec_k, objects_offset, ec::ec_p, parity_offset, remote_slabs);
+
+        // Get the object pointer
+        auto object_ptr = slab_start_addr + slot_idx * object_size;
+        uint64_t object_content = *(uint64_t *)object_ptr;
+        safe::RemotablePointer *rp = (safe::RemotablePointer *)object_content;
+        auto pointer_content = rp->load_pointer();
+        auto addr_from_rp = pointer_content & safe::RemotablePointer::address_mask;
+        // DEBUG
+        {
+            new_stripe->debug_set_rp((uint64_t)rp);
+            DEBUG_ASSERT(addr_from_rp == object_ptr, "Object pointer should be the same");
+        }
+
+        // Set Object Pointer E bit
+        auto retry = 0;
+        uint64_t new_pointer_content = 0;
+        while (true) {
+            if (retry) {
+                pointer_content = rp->load_pointer();
+            }
+            if (pointer_content & safe::RemotablePointer::evicting_mask || pointer_content & safe::RemotablePointer::moving_mask) {
+                DEBUG_PANIC("M/E bit should not be set");
+            }
+
+            // If A bit set
+            if(pointer_content & safe::RemotablePointer::access_mask) {
+                retry = 1;
+                continue;
+            }
+
+            new_pointer_content = pointer_content | safe::RemotablePointer::evicting_mask;
+            if (!rp->cas_pointer(pointer_content, new_pointer_content)) {
+                retry = 1;
+                continue;
+            }
+            break;
+        }
+
+        // Send data splits
+        for (int i = 0; i < ec::ec_k; i++) {
+            auto l_split_addr= slab_start_addr + slot_idx * object_size + i * remote_split_size;
+            auto r_split_addr = remote_slots[i].ptr;
+            auto rkey = remote_slots[i].slab->rkey;
+            auto node_id = remote_slabs[i]->get_node_id();
+            auto rc = net::tl_net_res->rcs[node_id];
+
+            ibv_qp *qp = rc->get_qp();
+            ibv_sge sge;
+            memset(&sge, 0, sizeof(sge));
+            sge.addr = (uintptr_t)l_split_addr;
+            sge.length = remote_split_size;
+            sge.lkey = slab->lkey;
+
+            ibv_send_wr wr;
+            memset(&wr, 0, sizeof(wr));
+            wr.sg_list = &sge;
+            wr.num_sge = 1;
+            wr.opcode = IBV_WR_RDMA_WRITE;
+            wr.send_flags = IBV_SEND_SIGNALED;
+            wr.wr.rdma.remote_addr = r_split_addr;
+            wr.wr.rdma.rkey = rkey;
+            ibv_send_wr *bad_wr = nullptr;
+            if (ibv_post_send(qp, &wr, &bad_wr)) {
+                DEBUG_PANIC("Failed to post send request");
+            }
+            // new_stripe->debug_set_rma_write_remote_object_addr(r_split_addr, i);
+        }
+
+        // Do EC
+        uint8_t *data[ec::ec_k];
+        uint8_t *parity[ec::ec_p];
+        int len = remote_split_size;
+        for (int i = 0; i < ec::ec_k; i++) {
+            auto l_split_addr= slab_start_addr + slot_idx * object_size + i * remote_split_size;
+            data[i] = reinterpret_cast<uint8_t*>(l_split_addr);
+        }
+        for (int i = 0; i < ec::ec_p; i++) {
+            parity[i] = reinterpret_cast<uint8_t*>(local_parity_buffer[i]);
+        }
+        ec_encode_data(len, ec::ec_k, ec::ec_p, ec::g_tbls,data, parity);
+
+        // Wait for data splits
+        ibv_wc wcs[ec::ec_m];
+        int complete_num = 0;
+        memset(wcs, 0, sizeof(wcs));
+        do {
+            auto poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_k, wcs);
+            if (poll_result < 0) {
+                DEBUG_PANIC("Failed to poll send cq");
+            }
+            for (int i = 0; i < poll_result; i++) {
+                if (wcs[i].status != IBV_WC_SUCCESS) {
+                    common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                    exit(1);
+                }
+            }
+            complete_num += poll_result;
+        } while (complete_num < ec::ec_k);
+
+        // Send Parity
+        for (int i = 0; i < ec::ec_p; i++) {
+            auto l_split_addr= local_parity_buffer[i];
+            auto r_split_addr = remote_slots[i + ec::ec_k].ptr;
+            auto rkey = remote_slots[i + ec::ec_k].slab->rkey;
+            auto node_id = remote_slabs[i + ec::ec_k]->get_node_id();
+            auto rc = net::tl_net_res->rcs[node_id];
+
+            ibv_qp *qp = rc->get_qp();
+            ibv_sge sge;
+            memset(&sge, 0, sizeof(sge));
+            sge.addr = (uintptr_t)l_split_addr;
+            sge.length = remote_split_size;
+            sge.lkey = parity_lkeys[i];
+
+            ibv_send_wr wr;
+            memset(&wr, 0, sizeof(wr));
+            wr.sg_list = &sge;
+            wr.num_sge = 1;
+            wr.opcode = IBV_WR_RDMA_WRITE;
+            wr.send_flags = IBV_SEND_SIGNALED;
+            wr.wr.rdma.remote_addr = r_split_addr;
+            wr.wr.rdma.rkey = rkey;
+            ibv_send_wr *bad_wr = nullptr;
+            if (ibv_post_send(qp, &wr, &bad_wr)) {
+                DEBUG_PANIC("Failed to post send request");
+            }
+        }
+
+        memset(wcs, 0, sizeof(wcs));
+        complete_num = 0;
+        do {
+            auto poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_p, wcs);
+            if (poll_result < 0) {
+                DEBUG_PANIC("Failed to poll send cq");
+            }
+            for (int i = 0; i < poll_result; i++) {
+                if (wcs[i].status != IBV_WC_SUCCESS) {
+                    common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                    exit(1);
+                }
+            }
+            complete_num += poll_result;
+        } while (complete_num < ec::ec_p);
+
+        // Set Object Pointer R bit
+        uint64_t r_pointer_content = 0;
+        // Set the object slot to the slab id.
+        r_pointer_content = safe::RemotablePointer::set_stripe_id(r_pointer_content, new_stripe->get_stripe_id());
+        // Set the object slot to the object slot.
+        r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, slot_idx);
+        auto res = rp->cas_pointer(new_pointer_content, r_pointer_content);
+        if (!res) {
+            // If CAS failed, set slab->set_slot(slot_idx)
+            slab->clear_slot(slot_idx);
+        }
+    }
+}
 
 /*
     1. Find the largest k-slabs-set from the global slab list
@@ -289,17 +484,22 @@ int Evicting::evict_cold_slabs(int min_evicting_size_class) {
     4. if yes, return
 */
 void Evicting::evict_non_cold_slabs(int min_evicting_size_class) {
-    int evicted_limit = 128 * MiB / mm::page_size_;
+    int evicted_limit = 16 * MiB / mm::page_size_;
     int evicted_pages = 0;
     while (true) {
         if (evicting_termination) {
             return;
         }
 
-        int batch_num = ec::ec_k;
+        int batch_num = 0;
         auto res = 0;
         int size_class = size_map.get_size_class_num();
         for (int i = size_map.get_size_class_num() - 1; i >= min_evicting_size_class; i--) {
+            if (safe::get_granularity() == safe::object_granularity && coding_method(i) == CodingMethod::SELF_CODING) {
+                batch_num = 1;
+            } else {
+                batch_num = ec::ec_k;
+            }
             res = global_slab_cache.batch_remove_tail_normal_small_object_slab(i, batch_num, cold_slabs_batch);
             if (res) {
                 size_class = i;
@@ -309,51 +509,21 @@ void Evicting::evict_non_cold_slabs(int min_evicting_size_class) {
         if (!res) {
             return;
         }
-        Slab *slabs[ec::ec_m];
-        Slab *remote_slabs[ec::ec_m];
-        uint64_t remote_slab_id[ec::ec_m];
         auto page_num = cold_slabs_batch[0]->get_num_pages();
-        DEBUG_ASSERT(size_class == cold_slabs_batch[0]->get_size_class(), "Size class should be the same");
-        // Allocate remote slabs
-        for (int i = 0; i < ec::ec_m; i++) {
-            if (i < ec::ec_k) {
-                slabs[i] = cold_slabs_batch[i];
-            } else {
-                slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
-            }
-
-            auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(size_class);
-            if (remote_slab == nullptr) {
-                common::error("Failed to allocate remote slab from node id: %d", i);
-                for (int i = 0; i < ec::ec_m; i++) {
-                    common::error("Remote pageheap free page num: %d", r_pageheaps[i]->get_free_page_num());
-                }
-                DEBUG_PANIC("Failed to allocate remote slab");
-                exit(1);
-            }
-            auto r_slab_id = get_new_remote_slab_id();
-            add_slab_to_map(r_slab_id, remote_slab);
-            remote_slabs[i] = remote_slab;
-            remote_slab_id[i] = r_slab_id;
+        if (safe::get_granularity() == safe::object_granularity && coding_method(size_class) == CodingMethod::SELF_CODING) {
+            self_coding(cold_slabs_batch[0]);
+        } else {
+            cross_coding(cold_slabs_batch, batch_num);
         }
-        DEBUG_ASSERT(remote_slabs[0], "Remote slab should not be null");
-        // Evict cold slabs to remote node
-        evict_cold_slabs_set(slabs, remote_slabs, remote_slab_id);
         // Update the slab status
-        for (int i = 0; i < ec::ec_k; i++) {
+        for (int i = 0; i < batch_num; i++) {
             auto slab = cold_slabs_batch[i];
-            auto remote_slab = remote_slabs[i];
-            remote_slab->set_stat(SlabStatus::REMOTE);
             // Return the slab to pageheap
             l_pageheap->release_slab(slab);
         }
-        for (int i = ec::ec_k; i < ec::ec_m; i++) {
-            auto remote_slab = remote_slabs[i];
-            remote_slab->set_stat(SlabStatus::PARITY);
-        }
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
-        evicted_pages += ec::ec_k * page_num;
-        if (evicted_pages >= evicted_limit || used_page_ratio < 0.9) {
+        evicted_pages += batch_num * page_num;
+        if (evicted_pages >= evicted_limit || used_page_ratio < 0.95) {
             break;
         }
     }
@@ -371,82 +541,33 @@ int Evicting::evicting_one_size_class(int size_class) {
     // Find one cold slab from the global slab list
     int evcited = 0;
     while (!evicting_termination) {
-        #if (BREAKDOWN_EVICTING)
-            // memset cur_breakdown to 0
-            memset(&cur_breakdown, 0, sizeof(EvictingSlabsBreakdown));
-            auto start_evict = std::chrono::high_resolution_clock::now();
-        #endif
-        int batch_num = ec::ec_k;
+        int batch_num = 0;
+        if (safe::get_granularity() == safe::object_granularity && coding_method(size_class) == CodingMethod::SELF_CODING) {
+            batch_num = 1;
+        } else {
+            batch_num = ec::ec_k;
+        }
         auto res = global_slab_cache.batch_remove_tail_cold_small_object_slab(size_class, batch_num, cold_slabs_batch);
         if (!res) {
             break;
         }
 
-        #if (BREAKDOWN_EVICTING)
-            auto cur1 = std::chrono::high_resolution_clock::now();
-            auto get_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(cur1 - start_evict);
-            cur_breakdown.get_evicting_slab = get_slab.count();
-        #endif
-
-        Slab *slabs[ec::ec_m];
-        Slab *remote_slabs[ec::ec_m];
-        uint64_t remote_slab_id[ec::ec_m];
         auto page_num = cold_slabs_batch[0]->get_num_pages();
-        // Allocate remote slabs
-        for (int i = 0; i < ec::ec_m; i++) {
-            if (i < ec::ec_k) {
-                slabs[i] = cold_slabs_batch[i];
-            } else {
-                slabs[i] = evicting_instance->parity_slabs[i - ec::ec_k];
-            }
-
-            auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(size_class);
-            if (remote_slab == nullptr) {
-                common::error("Failed to allocate remote slab from node id: %d", i);
-                for (int i = 0; i < ec::ec_m; i++) {
-                    common::error("Remote pageheap free page num: %d", r_pageheaps[i]->get_free_page_num());
-                }
-                DEBUG_PANIC("Failed to allocate remote slab");
-                exit(1);
-            }
-            auto r_slab_id = get_new_remote_slab_id();
-            add_slab_to_map(r_slab_id, remote_slab);
-            remote_slabs[i] = remote_slab;
-            remote_slab_id[i] = r_slab_id;
+        if (safe::get_granularity() == safe::object_granularity && coding_method(size_class) == CodingMethod::SELF_CODING) {
+            self_coding(cold_slabs_batch[0]);
+        } else {
+            cross_coding(cold_slabs_batch, batch_num);
         }
 
-        #if (BREAKDOWN_EVICTING)
-            auto cur2 = std::chrono::high_resolution_clock::now();
-            auto allocate_remote_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(cur2 - cur1);
-            cur_breakdown.allocate_remote_slab = allocate_remote_slab.count();
-        #endif
-        DEBUG_ASSERT(remote_slabs[0], "Remote slab should not be null");
-        // Evict cold slabs to remote node
-        evict_cold_slabs_set(slabs, remote_slabs, remote_slab_id);
-        #if (BREAKDOWN_EVICTING)
-            auto cur3 = std::chrono::high_resolution_clock::now();
-        #endif
         // Update the slab status
-        for (int i = 0; i < ec::ec_k; i++) {
+        for (int i = 0; i < batch_num; i++) {
             auto slab = cold_slabs_batch[i];
-            auto remote_slab = remote_slabs[i];
-            remote_slab->set_stat(SlabStatus::REMOTE);
             // Return the slab to pageheap
             l_pageheap->release_slab(slab);
         }
-        for (int i = ec::ec_k; i < ec::ec_m; i++) {
-            auto remote_slab = remote_slabs[i];
-            remote_slab->set_stat(SlabStatus::PARITY);
-        }
-        #if (BREAKDOWN_EVICTING)
-            auto cur4 = std::chrono::high_resolution_clock::now();
-            auto release_local = std::chrono::duration_cast<std::chrono::nanoseconds>(cur4 - cur3);
-            cur_breakdown.release_local_slab= release_local.count();
-            evicting_slabs_breakdown_per_thread[evicting_breakdown_thread_id].push_back(cur_breakdown);
-        #endif
-        evcited += ec::ec_k * page_num;
+        evcited += batch_num * page_num;
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
-        if (used_page_ratio < 0.8) {
+        if (used_page_ratio < 0.88) {
             break;
         }
     }
@@ -669,7 +790,6 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         auto r_slab_id = remote_slab_id[i];
         auto object_num = size_map.get_object_num_per_slab(size_class);
         for (int j = 0; j < object_num; j++) {
-            // Set remote_reverse_pointer_map before setting RemotablePointer
             auto rp = rps[i * object_num + j];
             if (rp == nullptr) {
                 continue;

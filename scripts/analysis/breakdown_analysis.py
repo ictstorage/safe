@@ -22,8 +22,7 @@ def read_final_1w_lines_and_process_data(file_path):
             values = [float(x) for x in line.strip().split(' ')]
             wait_time = values[0]
             # Skip entries with non-zero wait time
-            if wait_time != 0:
-                continue
+            get_slab_metadata = values[0]
             wait_free = values[1]
             slab_alloc = values[2]
             slab_transfer = values[3]
@@ -33,7 +32,7 @@ def read_final_1w_lines_and_process_data(file_path):
             local_dereference = values[7]
             size_class = values[8]
             # Store metrics (excluding wait_time and total_time)
-            metrics = [wait_free, slab_alloc, slab_transfer, pointer_set, insert_global_list, release_resource, local_dereference]
+            metrics = [get_slab_metadata, wait_free, slab_alloc, slab_transfer, pointer_set, insert_global_list, release_resource, local_dereference]
             for i, metric in enumerate(metrics):
                 if wait_free == 0:
                     data_low[i].append(metric)
@@ -45,22 +44,26 @@ def read_final_1w_lines_and_process_data(file_path):
 def calculate_statistics(data_low, data_high):
     # Print Every sub-step time for low and high memory load
     print("Low Memory Load Breakdown number: ", len(data_low[0]))
-    print(f"Low Memory Load - Wait Memory Free: {np.mean(data_low[0]):.2f} ± {np.std(data_low[0]):.2f}")
-    print(f"Low Memory Load - Slab Alloc: {np.mean(data_low[1]):.2f} ± {np.std(data_low[1]):.2f}")
-    print(f"Low Memory Load - Slab Transfer: {np.mean(data_low[2]):.2f} ± {np.std(data_low[2]):.2f}")
-    print(f"Low Memory Load - Pointer Set: {np.mean(data_low[3]):.2f} ± {np.std(data_low[3]):.2f}")
-    print(f"Low Memory Load - Insert Global List: {np.mean(data_low[4]):.2f} ± {np.std(data_low[4]):.2f}")
-    print(f"Low Memory Load - Release Resource: {np.mean(data_low[5]):.2f} ± {np.std(data_low[5]):.2f}")
-    print(f"Low Memory Load - Local Dereference: {np.mean(data_low[6]):.2f} ± {np.std(data_low[6]):.2f}")
+    print(f"Low Memory Load - Slab ID Lookup: {np.mean(data_low[0]):.2f} ± {np.std(data_low[0]):.2f}")
+    print(f"Low Memory Load - Wait Memory Free: {np.mean(data_low[1]):.2f} ± {np.std(data_low[1]):.2f}")
+    print(f"Low Memory Load - Slab Alloc: {np.mean(data_low[2]):.2f} ± {np.std(data_low[2]):.2f}")
+    print(f"Low Memory Load - Slab Transfer: {np.mean(data_low[3]):.2f} ± {np.std(data_low[3]):.2f}")
+    print(f"Low Memory Load - Pointer Set: {np.mean(data_low[4]):.2f} ± {np.std(data_low[4]):.2f}")
+    print(f"Low Memory Load - Insert Global List: {np.mean(data_low[5]):.2f} ± {np.std(data_low[5]):.2f}")
+    print(f"Low Memory Load - Release Resource: {np.mean(data_low[6]):.2f} ± {np.std(data_low[6]):.2f}")
+    print(f"Low Memory Load - Local Dereference: {np.mean(data_low[7]):.2f} ± {np.std(data_low[7]):.2f}")
 
+    # Print Every sub-step time for high memory load
     print("High Memory Load Breakdown number: ", len(data_high[0]))
-    print(f"High Memory Load - Wait Memory Free: {np.mean(data_high[0]):.2f} ± {np.std(data_high[0]):.2f}")
-    print(f"High Memory Load - Slab Alloc: {np.mean(data_high[1]):.2f} ± {np.std(data_high[1]):.2f}")
-    print(f"High Memory Load - Slab Transfer: {np.mean(data_high[2]):.2f} ± {np.std(data_high[2]):.2f}")
-    print(f"High Memory Load - Pointer Set: {np.mean(data_high[3]):.2f} ± {np.std(data_high[3]):.2f}")
-    print(f"High Memory Load - Insert Global List: {np.mean(data_high[4]):.2f} ± {np.std(data_high[4]):.2f}")
-    print(f"High Memory Load - Release Resource: {np.mean(data_high[5]):.2f} ± {np.std(data_high[5]):.2f}")
-    print(f"High Memory Load - Local Dereference: {np.mean(data_high[6]):.2f} ± {np.std(data_high[6]):.2f}")
+    print(f"High Memory Load - Slab ID Lookup: {np.mean(data_high[0]):.2f} ± {np.std(data_high[0]):.2f}")
+    print(f"High Memory Load - Wait Memory Free: {np.mean(data_high[1]):.2f} ± {np.std(data_high[1]):.2f}")
+    print(f"High Memory Load - Slab Alloc: {np.mean(data_high[2]):.2f} ± {np.std(data_high[2]):.2f}")
+    print(f"High Memory Load - Slab Transfer: {np.mean(data_high[3]):.2f} ± {np.std(data_high[3]):.2f}")
+    print(f"High Memory Load - Pointer Set: {np.mean(data_high[4]):.2f} ± {np.std(data_high[4]):.2f}")
+    print(f"High Memory Load - Insert Global List: {np.mean(data_high[5]):.2f} ± {np.std(data_high[5]):.2f}")
+    print(f"High Memory Load - Release Resource: {np.mean(data_high[6]):.2f} ± {np.std(data_high[6]):.2f}")
+    print(f"High Memory Load - Local Dereference: {np.mean(data_high[7]):.2f} ± {np.std(data_high[7]):.2f}")
+
 
 def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_data_avg):
     # plt.rcParams['font.family'] = 'Times New Roman'
@@ -72,8 +75,8 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
     ax2 = fig.add_subplot(gs[1])
     
     # Define steps and colors
-    steps = ['Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Pointer Set', 'Insert Global List', 'Release Resource', 'Local Dereference']
-    colors = ['#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600', '#ff6e54']
+    steps = ['SlabID Lookup', 'Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Pointer Set', 'Insert Global List', 'Release Resource', 'Local Dereference']
+    colors = ['#bc5090', '#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600', '#ff6e54']
 
     # Create custom legend patches
     legend_patches = [plt.Rectangle((0,0),1,1, facecolor=color) for color in colors]

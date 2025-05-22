@@ -4,6 +4,7 @@
 #include "api/pointer.hh"
 #include "common/macros.hh"
 #include "mm/page.hh"
+#include <climits>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -57,6 +58,7 @@ public:
     //===================================================================
     int evict_threads_num = 4;
     int min_evicting_size = 512;
+    int border_size = INT_MAX;
     //===================================================================
 
     // API

@@ -6,12 +6,21 @@
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
 #include "swap/ec_stripe.hh"
+#include <climits>
 #include <sys/types.h>
 
 namespace mm {
 
 
 extern volatile int evicting_termination;
+// object size < border - cross-coding
+// object size >= border - self-coding
+void evict_config(int border_size, int min_evicting_size_class);
+enum CodingMethod {
+    CROSS_CODING = 0,
+    SELF_CODING = 1,
+};
+CodingMethod coding_method(int size_class);
 
 class Evicting {
 public:
@@ -23,7 +32,7 @@ public:
     DISALLOW_COPY_AND_MOVE(Evicting);
 
     // Execute evicting
-    static void evicting_execute(int min_evicting_size);
+    static void evicting_execute();
 
     static void terminate() {
         evicting_termination = 1;
@@ -38,6 +47,8 @@ private:
 
     int evict_cold_slabs(int min_evicting_size_class);
     void evict_non_cold_slabs(int min_evicting_size_class);
+    void cross_coding(Slab **slabs, int slab_num);
+    void self_coding(Slab *slab);
 
     Slab **cold_slabs_batch;
     int max_batch_num;
@@ -45,7 +56,7 @@ private:
 
 };
 #define BREAKDOWN_EVICTING 0
-void global_init_evicting(int thread_num);
+void global_init_evicting(int thread_num, int min_evicting_size, int border_size);
 void dump_evicting_breakdown();
 } // namespace mm
 

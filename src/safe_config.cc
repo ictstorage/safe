@@ -52,6 +52,7 @@ void SafeConfig::add_options() {
     add_option('f', "trace_file", "Trace name for testing", true, 5);
     add_option('g', "granularity", "Swap-in granularity", true, 6);
     add_option('z', "object_size", "Object size", true, 7);
+    add_option(' ', "border", "Border of self-coding and cross-coding, only used when granularity == object", true, 8);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -198,7 +199,7 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 common::error("Object size is empty");
                 std::exit(1);
             }
-            test_config.obj_size = std::stoi(cur_arg);
+            test_config.obj_size = common::parse_size(cur_arg);
             if (test_config.obj_size > 256 * KiB) {
                 common::error("Not support object size larger than 256KiB yet :(, because we only implemented allocate object within size class");
                 std::exit(1);
@@ -207,6 +208,19 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 common::error("Only object size larger than 512 bytes can be swapped out, this can be changed in evicting.cc:min_evicting_size");
                 std::exit(1);
             }
+            break;
+        }
+        case 8: {
+            if (cur_arg == "") {
+                common::error("Border is empty");
+                std::exit(1);
+            }
+            auto border = common::parse_size(cur_arg);
+            if (border < 0) {
+                common::error("Border should be larger than 0");
+                std::exit(1);
+            }
+            border_size = border;
             break;
         }
         default:{

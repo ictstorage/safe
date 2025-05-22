@@ -10,13 +10,14 @@
 #include <sys/types.h>
 #include <unordered_map>
 #include "mm/mm.hh"
+#include "swap/ec_stripe.hh"
 #include <chrono>
 
 namespace safe {
 
 #if (BREAKDOWN_EXP)
 struct RemoteDereferenceBreakDown {
-    uint32_t wait_other_thread_fetch_slab = 0;
+    uint32_t get_slab = 0;
     uint32_t wait_memory_free = 0;
     uint32_t slab_allocation = 0;
     uint32_t slab_transfer = 0;
@@ -48,6 +49,10 @@ enum Granularity {
 
 extern Granularity granularity_;
 
+static inline Granularity get_granularity() {
+    return granularity_;
+}
+
 class RemotablePointer {
 public:
     // If the object is small object, the size_class should be the size class of the object.
@@ -65,13 +70,18 @@ public:
         return pointer_.compare_exchange_strong(old_value, new_value);
     }
 
+    // ENHANCEMENT: Add size_class bits
     // Local RemotablePointer format:
     // | Present | Access | Moving | Evicting | ...    | Hotness | Object Address |
     // | 1 bit   | 1 bit  | 1 bit  | 1 bit    | 4 bits | 8 bits  | 48 bits        |
 
-    // Remote RemotablePointer format:
+    // Remote RemotablePointer format - cross-coding:
     // | Present | Access | ...   | Object Slot | Slab ID |
     // | 1 bit   | 1 bit  | 1 bit | 13 bits     | 48 bits |
+
+    // Remote RemotablePointer format - self-coding:
+    // | Present | Access | ...    | Stripe ID |
+    // | 1 bit   | 1 bit  | 14 bit | 48 bits   |
 
     constexpr static uint64_t present_mask = (1ULL << 63);
     constexpr static uint64_t access_mask = (1ULL << 62);
@@ -81,6 +91,7 @@ public:
     constexpr static uint64_t hotness_shift = 48;
     constexpr static uint64_t object_slot_shift = 48;
     constexpr static uint64_t slab_id_mask = (1ULL << 48) - 1;
+    constexpr static uint64_t stripe_id_mask = (1ULL << 48) - 1;
 
     static uint64_t address_prefix;
 
@@ -100,6 +111,10 @@ public:
 
     static inline uint64_t set_slab_id(uint64_t p, uint64_t slab_id) {
         return (p & ~slab_id_mask) | slab_id;
+    }
+
+    static inline uint64_t set_stripe_id(uint64_t p, ec::stripe_id_t stripe_id) {
+        return (p & ~stripe_id_mask) | stripe_id;
     }
 
     static inline uint64_t set_object_slot(uint64_t p, uint32_t object_slot) {
@@ -157,11 +172,14 @@ private:
 #endif
 
 #if (BREAKDOWN_EXP)
-    void fetch_remote_object(uint64_t remote_slab_id, uint32_t offset,
+    void fetch_remote_object_cross_coding(uint64_t remote_slab_id, uint32_t offset,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
 #else
-    void fetch_remote_object(uint64_t remote_slab_id, uint32_t offset,
+    void fetch_remote_object_cross_coding(uint64_t remote_slab_id, uint32_t offset,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout);
+    void fetch_remote_object_self_coding(ec::stripe_id_t stripe_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
 #endif

@@ -6,6 +6,12 @@
 
 namespace common {
 
+enum class ObtainRetCode{
+    SUCCESS = 0,
+    NOT_FOUND = 1,
+    LOCKED = 2,
+};
+
 template <typename K, typename V>
 class ConcurrentMap {
  private:
@@ -77,6 +83,22 @@ class ConcurrentMap {
             return wrapper.mark_deleted();
         }
         return false;
+    }
+
+    // Return 0 if the key is not found
+    // Return 1 if the key is found and obtain failed
+    // Return 2 if the key is found and obtain succeeded
+    ObtainRetCode obtain(const K& key, V& value) {
+        auto it = map_.find(key);
+        if (it != map_.end()) {
+            auto& wrapper = it->second;
+            if (wrapper.mark_deleted()) {
+                value = wrapper.value;
+                return ObtainRetCode::SUCCESS;
+            }
+            return ObtainRetCode::LOCKED;
+        }
+        return ObtainRetCode::NOT_FOUND;
     }
 
     void clear() {
