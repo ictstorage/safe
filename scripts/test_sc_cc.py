@@ -4,10 +4,10 @@ import sys
 from remote.start_mn_nohup import start_all_mn_runtime
 from remote.start_mn_nohup import kill_all_mn_runtime
 
-def run_experiments():
+def run_experiments(degraded=False):
     # Configuration
-    object_sizes = ['16KiB', '32KiB', '64KiB', '96KiB', '128KiB']
-    borders = ['512B', '1MiB']
+    object_sizes = ['512B', '1KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '96KiB', '128KiB']
+    borders = ['256B', '1MiB']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
@@ -15,6 +15,9 @@ def run_experiments():
         "./build/test/swap/test_sc_and_cc",
         "-c", "1GiB", "-r", "300GiB", "-t", "32", "-g", "object"
     ]
+
+    if degraded:
+        base_command_parts.append("--degraded")
 
     print("[EXP]Starting experiments...")
     print("=" * 40)
@@ -142,4 +145,4 @@ def run_experiments():
     print("All experiments finished.")
 
 if __name__ == "__main__":
-    run_experiments()
+    run_experiments(False)
