@@ -258,6 +258,10 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
         remote_slab_id[i] = r_slab_id;
     }
 
+    auto stp_ = new ec::SlabStripe(ec::ec_m, remote_slabs);
+    for (int i = 0; i < ec::ec_m; i++) {
+        remote_slabs[i]->set_stripe((uint64_t *)stp_);
+    }
     evict_cold_slabs_set(slabs, remote_slabs, remote_slab_id);
 
     // Update remote slab status

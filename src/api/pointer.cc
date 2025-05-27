@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <isa-l/erasure_code.h>
 #include <memory>
 #include <pthread.h>
 #include <sys/types.h>
@@ -76,6 +77,17 @@ slab_access_stat_map gl_slab_access_stats;
 #endif
 
 volatile int eval = 0;
+
+bool degraded_read_mode = false;
+int failure_node_id_ = -1;
+void set_degraded_read_mode(bool degraded, int failure_node_id) { degraded_read_mode = degraded; failure_node_id_ = failure_node_id;}
+bool is_degraded_read() { return degraded_read_mode;}
+int get_failure_node_id() {
+    if (!degraded_read_mode) {
+        DEBUG_PANIC("Degraded read mode is not enabled");
+    }
+    return failure_node_id_;
+}
 
 void dump_breakdown() {
 #if (BREAKDOWN_EXP)
@@ -172,6 +184,9 @@ void dump_breakdown() {
     #endif
 }
 
+// Object is not placed in global list for filtering and evicting
+mm::Object tmp_buffer[ec::ec_k];
+
 // Called by user threads
 void swap_in_init() {
     #if (BREAKDOWN_EXP)
@@ -179,6 +194,14 @@ void swap_in_init() {
     int id = td_id_getter.fetch_add(1);
     breakdown_exp_thread_id = id;
     #endif
+
+    if (is_degraded_read()) {
+        for (int i = 0; i < ec::ec_k; i++) {
+            auto s = mm::l_thread_slab_cache->allocate_slab(mm::size_map.get_size_class_num() - 1, nullptr);
+            tmp_buffer[i] = mm::Object{s->get_start_addr(), s->lkey};
+            DEBUG_ASSERT(tmp_buffer[i].ptr, "Failed to allocate parity buffer");
+        }
+    }
 }
 
 void global_pointer_init(int thread_num) {
@@ -1135,6 +1158,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             // ============================== Breakdown ==========================
             break;
         }
+        DEBUG_PANIC("Allocate slab failed in remote dereference");
         #if (BREAKDOWN_EXP)
             auto _time = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc);
             breakdown.wait_memory_free += _time.count();
@@ -1383,10 +1407,18 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 if (coding_method == mm::CodingMethod::CROSS_CODING) {
                     uint32_t offset = get_object_slot(_rp);
                     uint64_t slab_id = _rp & slab_id_mask;
-                    fetch_remote_object_cross_coding(slab_id, offset, start, remote_dereference_timeout);
+                    if (is_degraded_read()) {
+                        fetch_remote_object_cross_coding_degraded(slab_id, offset, start, remote_dereference_timeout, get_failure_node_id());
+                    } else {
+                        fetch_remote_object_cross_coding(slab_id, offset, start, remote_dereference_timeout);
+                    }
                 } else {
                     ec::stripe_id_t stripe_id = _rp & stripe_id_mask;
-                    fetch_remote_object_self_coding(stripe_id, start, remote_dereference_timeout);
+                    if (is_degraded_read()) {
+                        fetch_remote_object_self_coding_degraded(stripe_id, start, remote_dereference_timeout, get_failure_node_id());
+                    } else {
+                        fetch_remote_object_self_coding(stripe_id, start, remote_dereference_timeout);
+                    }
                 }
                 #endif
             }

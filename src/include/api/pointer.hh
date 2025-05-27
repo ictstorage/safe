@@ -15,6 +15,8 @@
 
 namespace safe {
 
+void set_degraded_read_mode(bool degraded_read_mode, int failure_node_id);
+
 #if (BREAKDOWN_EXP)
 struct RemoteDereferenceBreakDown {
     uint32_t get_slab = 0;
@@ -179,9 +181,15 @@ private:
     void fetch_remote_object_cross_coding(uint64_t remote_slab_id, uint32_t offset,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
+    void fetch_remote_object_cross_coding_degraded(uint64_t remote_slab_id, uint32_t offset,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, int failure_node_id);
     void fetch_remote_object_self_coding(ec::stripe_id_t stripe_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
+    void fetch_remote_object_self_coding_degraded(ec::stripe_id_t stripe_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, int failure_node_id);
 #endif
 
 };

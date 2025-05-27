@@ -66,6 +66,8 @@ public:
     // Object allocation timeout, ms
     uint32_t object_allocation_timeout = 10000;
     Granularity granularity = slab_granularity;
+    bool degraded_mode = false;
+    int failure_node_id = 1; // Used for degraded mode, default is 1
     //===================================================================
 
     // Remote Nodes Management

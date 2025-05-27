@@ -454,7 +454,7 @@ int main(int argc, char **argv) {
             auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
             common::info("Dereference throughput: %f kops", bandwidth);
             mm::l_pageheap->print_breakdown();
-            if (duration.count() > 60 * 1000) { // 2 minutes
+            if (duration.count() > 30 * 1000) { // 2 minutes
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();

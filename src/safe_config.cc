@@ -53,6 +53,7 @@ void SafeConfig::add_options() {
     add_option('g', "granularity", "Swap-in granularity", true, 6);
     add_option('z', "object_size", "Object size", true, 7);
     add_option(' ', "border", "Border of self-coding and cross-coding, only used when granularity == object", true, 8);
+    add_option(' ', "degraded", "Degraded mode, one machine will be assumed failed", false, 9);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -223,6 +224,10 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
             border_size = border;
             break;
         }
+        case 9: {
+            degraded_mode = true;
+            break;
+        }
         default:{
             common::error("Unknown option");
             std::exit(1);
@@ -243,6 +248,11 @@ void SafeConfig::check_options() {
 
     if (granularity != Granularity::slab_granularity && granularity != Granularity::object_granularity) {
         common::error("Granularity should be slab or object");
+        std::exit(1);
+    }
+
+    if (granularity == Granularity::slab_granularity && degraded_mode) {
+        common::error("Degraded mode is not supported in slab granularity yet");
         std::exit(1);
     }
 }

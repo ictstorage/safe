@@ -78,6 +78,7 @@ public:
             }
             bitmap = nullptr;
             object_slot_num_per_slab_ = 0;
+            stripe_ = nullptr;
         }
 
         if (s == SlabStatus::TRANSFERRING) {
@@ -100,6 +101,15 @@ public:
         is_mid_object_ = true;
         object_slot_num_per_slab_ = 1;
         size_class_ = size_map.get_size_class_num();
+    }
+
+    void set_stripe(uint64_t *stripe) {
+        DEBUG_ASSERT(stripe_ == nullptr, "Stripe should be nullptr");
+        stripe_ = stripe;
+    }
+
+    uint64_t* get_stripe() const {
+        return stripe_;
     }
 
     uint32_t get_size_class() const {
@@ -162,6 +172,7 @@ private:
     // Bitmap for tracking free slots
     // 0 means free, 1 means occupied
     common::BitMap *bitmap;
+    uint64_t *stripe_ = nullptr; // For EC coding, stripe metadata
     //=========================================================
 };
 

@@ -8,13 +8,27 @@ namespace ec {
 unsigned char *encode_matrix = nullptr;
 unsigned char *decode_matrix = nullptr;
 unsigned char *invert_matrix = nullptr;
+unsigned int decode_index[16] = {0};
 unsigned char *g_tbls = nullptr;
+unsigned char *g_de_tbls = nullptr;
 
 std::atomic<uint64_t> stripe_id_counter{0};
 common::ConcurrentMap<stripe_id_t, ObjectStripe *> stripe_map;
 
 stripe_id_t new_stripe_id() {
     return stripe_id_counter.fetch_add(1);
+}
+
+SlabStripe::SlabStripe(int slab_num, mm::Slab **slabs) {
+    if (slab_num != ec_m) {
+        common::error("SlabStripe: slab_num should be equal to ec_m");
+        DEBUG_PANIC("SlabStripe: slab_num should be equal to ec_m");
+        exit(1);
+    }
+    stripe_id = new_stripe_id();
+    for (int i = 0; i < ec_m; i++) {
+        slabs_[i] = slabs[i];
+    }
 }
 
 ObjectStripe *object_stripe_find_and_remove(stripe_id_t stripe_id) {

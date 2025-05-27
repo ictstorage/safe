@@ -36,8 +36,13 @@ void safe_init(int argc, char **argv) {
 
     mm::global_slab_cache.set_min_evicting_size_class(config->min_evicting_size);
     granularity_ = config->granularity;
+    set_degraded_read_mode(config->degraded_mode, config->failure_node_id);
 
-    ec::ec_init();
+    if (config->degraded_mode) {
+        ec::ec_init(config->failure_node_id);
+    } else {
+        ec::ec_init();
+    }
 
     local_only = config->local_only;
     if (!local_only) {
