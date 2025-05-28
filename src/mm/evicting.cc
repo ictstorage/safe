@@ -231,6 +231,9 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
         DEBUG_PANIC("Slab num should be equal to k");
         exit(1);
     }
+    #if (BREAKDOWN_EVICTING)
+        auto start_alloc_remote_slab= std::chrono::high_resolution_clock::now();
+    #endif
     // Allocate remote slabs
     Slab *remote_slabs[ec::ec_m];
     uint64_t remote_slab_id[ec::ec_m];
@@ -257,6 +260,11 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
         remote_slabs[i] = remote_slab;
         remote_slab_id[i] = r_slab_id;
     }
+    #if (BREAKDOWN_EVICTING)
+        auto end_alloc_remote_slab= std::chrono::high_resolution_clock::now();
+        auto alloc_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_alloc_remote_slab - start_alloc_remote_slab);
+        cur_breakdown.allocate_remote_slab += alloc_duration.count();
+    #endif
 
     auto stp_ = new ec::SlabStripe(ec::ec_m, remote_slabs);
     for (int i = 0; i < ec::ec_m; i++) {
@@ -297,6 +305,9 @@ void Evicting::self_coding(Slab *slab) {
             // This slot is not used, skip it
             continue;
         }
+        #if (BREAKDOWN_EVICTING)
+            auto start_alloc_remote_object= std::chrono::high_resolution_clock::now();
+        #endif
         RemoteObjectSlot remote_slots[ec::ec_m];
         memset(remote_slots, 0, sizeof(RemoteObjectSlot) * ec::ec_m);
         for (int i = 0; i < ec::ec_m; i++) {
@@ -307,6 +318,11 @@ void Evicting::self_coding(Slab *slab) {
                 exit(1);
             }
         }
+        #if (BREAKDOWN_EVICTING)
+            auto end_alloc_remote_object= std::chrono::high_resolution_clock::now();
+            auto alloc_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_alloc_remote_object - start_alloc_remote_object);
+            cur_breakdown.allocate_remote_slab += alloc_duration.count();
+        #endif
 
         // Allocate a new stripe
         uint32_t objects_offset[ec::ec_k];
@@ -323,6 +339,10 @@ void Evicting::self_coding(Slab *slab) {
         }
 
         auto new_stripe = new ec::ObjectStripe(ec::ec_k, objects_offset, ec::ec_p, parity_offset, remote_slabs);
+
+        #if (BREAKDOWN_EVICTING)
+            auto start_set_evicting = std::chrono::high_resolution_clock::now();
+        #endif
 
         // Get the object pointer
         auto object_ptr = slab_start_addr + slot_idx * object_size;
@@ -360,6 +380,11 @@ void Evicting::self_coding(Slab *slab) {
             }
             break;
         }
+        #if (BREAKDOWN_EVICTING)
+            auto end_set_pointer_evicting = std::chrono::high_resolution_clock::now();
+            auto set_pointer_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_set_pointer_evicting - start_set_evicting);
+            cur_breakdown.set_pointer_evicting += set_pointer_duration.count();
+        #endif
 
         // Send data splits
         for (int i = 0; i < ec::ec_k; i++) {
@@ -390,6 +415,11 @@ void Evicting::self_coding(Slab *slab) {
             }
             // new_stripe->debug_set_rma_write_remote_object_addr(r_split_addr, i);
         }
+        #if (BREAKDOWN_EVICTING)
+            auto end_send_data_reqs = std::chrono::high_resolution_clock::now();
+            auto send_data_reqs_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_send_data_reqs - end_set_pointer_evicting);
+            cur_breakdown.send_data_reqs += send_data_reqs_duration.count();
+        #endif
 
         // Do EC
         uint8_t *data[ec::ec_k];
@@ -403,6 +433,12 @@ void Evicting::self_coding(Slab *slab) {
             parity[i] = reinterpret_cast<uint8_t*>(local_parity_buffer[i]);
         }
         ec_encode_data(len, ec::ec_k, ec::ec_p, ec::g_tbls,data, parity);
+
+        #if (BREAKDOWN_EVICTING)
+            auto end_do_ec = std::chrono::high_resolution_clock::now();
+            auto do_ec_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_do_ec - end_send_data_reqs);
+            cur_breakdown.do_ec += do_ec_duration.count();
+        #endif
 
         // Wait for data splits
         ibv_wc wcs[ec::ec_m];
@@ -421,6 +457,11 @@ void Evicting::self_coding(Slab *slab) {
             }
             complete_num += poll_result;
         } while (complete_num < ec::ec_k);
+        #if (BREAKDOWN_EVICTING)
+            auto end_wait_data_reqs = std::chrono::high_resolution_clock::now();
+            auto wait_data_reqs_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_wait_data_reqs - end_do_ec);
+            cur_breakdown.wait_data_reqs += wait_data_reqs_duration.count();
+        #endif
 
         // Send Parity
         for (int i = 0; i < ec::ec_p; i++) {
@@ -467,6 +508,12 @@ void Evicting::self_coding(Slab *slab) {
             complete_num += poll_result;
         } while (complete_num < ec::ec_p);
 
+        #if (BREAKDOWN_EVICTING)
+            auto end_transfer_parity = std::chrono::high_resolution_clock::now();
+            auto transfer_parity_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_transfer_parity - end_wait_data_reqs);
+            cur_breakdown.transfer_parity += transfer_parity_duration.count();
+        #endif
+
         // Set Object Pointer R bit
         uint64_t r_pointer_content = 0;
         // Set the object slot to the slab id.
@@ -478,6 +525,11 @@ void Evicting::self_coding(Slab *slab) {
             // If CAS failed, set slab->set_slot(slot_idx)
             slab->clear_slot(slot_idx);
         }
+        #if (BREAKDOWN_EVICTING)
+            auto end_set_pointer_remote = std::chrono::high_resolution_clock::now();
+            auto set_pointer_remote_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_set_pointer_remote - end_transfer_parity);
+            cur_breakdown.set_pointer_remote += set_pointer_remote_duration.count();
+        #endif
     }
 }
 
@@ -551,10 +603,18 @@ int Evicting::evicting_one_size_class(int size_class) {
         } else {
             batch_num = ec::ec_k;
         }
+        #if (BREAKDOWN_EVICTING)
+            auto cur = std::chrono::high_resolution_clock::now();
+        #endif
         auto res = global_slab_cache.batch_remove_tail_cold_small_object_slab(size_class, batch_num, cold_slabs_batch);
         if (!res) {
             break;
         }
+        #if (BREAKDOWN_EVICTING)
+            auto cur1 = std::chrono::high_resolution_clock::now();
+            auto fetch_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(cur1 - cur);
+            cur_breakdown.get_evicting_slab += fetch_slab.count();
+        #endif
 
         auto page_num = cold_slabs_batch[0]->get_num_pages();
         if (safe::get_granularity() == safe::object_granularity && coding_method(size_class) == CodingMethod::SELF_CODING) {
@@ -563,12 +623,22 @@ int Evicting::evicting_one_size_class(int size_class) {
             cross_coding(cold_slabs_batch, batch_num);
         }
 
+        #if (BREAKDOWN_EVICTING)
+            auto cur2 = std::chrono::high_resolution_clock::now();
+        #endif
         // Update the slab status
         for (int i = 0; i < batch_num; i++) {
             auto slab = cold_slabs_batch[i];
             // Return the slab to pageheap
             l_pageheap->release_slab(slab);
         }
+        #if (BREAKDOWN_EVICTING)
+            auto cur3 = std::chrono::high_resolution_clock::now();
+            auto release_local_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(cur3 - cur2);
+            cur_breakdown.release_local_slab += release_local_slab.count();
+            evicting_slabs_breakdown_per_thread[evicting_breakdown_thread_id].push_back(cur_breakdown);
+            memset(&cur_breakdown, 0, sizeof(EvictingSlabsBreakdown));
+        #endif
         evcited += batch_num * page_num;
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
         if (used_page_ratio < 0.88) {

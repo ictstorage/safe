@@ -19,4 +19,4 @@ slab_access*
 *.pdf
 *.png
 *.jpg
-evicting_*
+evicting_*.txt

@@ -115,9 +115,18 @@ void dump_breakdown() {
                 continue;
             }
             auto breakdown = remote_dereference_breakdown_per_thread[j][i];
-            fprintf(fp, "%u %u %u %u %u %u %u %u %u %d\n", breakdown.get_slab,
-                breakdown.wait_memory_free, breakdown.slab_allocation, breakdown.slab_transfer,
-                breakdown.pointer_set_local, breakdown.put_slab_into_global_list, breakdown.release_resource, breakdown.local_dereference, breakdown.total, breakdown.size_class);
+            fprintf(fp, "%u %u %u %u %u %u %u %u %u %u %d\n",
+                breakdown.get_slab,
+                breakdown.wait_memory_free,
+                breakdown.slab_allocation,
+                breakdown.slab_transfer,
+                breakdown.do_ec,
+                breakdown.pointer_set_local,
+                breakdown.put_slab_into_global_list,
+                breakdown.release_resource,
+                breakdown.local_dereference,
+                breakdown.total,
+                breakdown.size_class);
             line_written ++;
             if (line_written % 2000000 == 0) {
                 common::info("Dumping remote dereference breakdown, %d/%d", line_written, line_total);
@@ -326,7 +335,14 @@ bool check_timeout(std::chrono::high_resolution_clock::time_point start, uint32_
 
 void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t stripe_id,
     std::chrono::high_resolution_clock::time_point start,
+#if (BREAKDOWN_EXP)
+    uint32_t remote_dereference_timeout, int failure_node_id, RemoteDereferenceBreakDown &breakdown) {
+#else
     uint32_t remote_dereference_timeout, int failure_node_id) {
+#endif
+    #if (BREAKDOWN_EXP)
+        auto start_get_stripe = std::chrono::high_resolution_clock::now();
+    #endif
     // 1. Get stripe metadata from stripe_map
     ec::ObjectStripe *stripe = nullptr;
     void *local_obj_addr = nullptr;
@@ -359,19 +375,30 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
             remote_offset[i] = stripe->get_parity_offset(i - ec::ec_k);
         }
     }
+    #if (BREAKDOWN_EXP)
+        auto end_get_stripe = std::chrono::high_resolution_clock::now();
+        breakdown.get_slab += std::chrono::duration_cast<std::chrono::nanoseconds>(end_get_stripe - start_get_stripe).count();
+    #endif
 
     // 2. Allocate an object in threadlocal cache
-    while (!local_obj_addr) {
+    #if (BREAKDOWN_EXP)
+        mm::breakdown_memory_alloc alloc_breakdown;
+        memset(&alloc_breakdown, 0, sizeof(mm::breakdown_memory_alloc));
+        auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_, &alloc_breakdown);
+        uint64_t alloc_time = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc).count();
+        breakdown.slab_allocation += (alloc_time - alloc_breakdown.wait_time);
+        breakdown.wait_memory_free += alloc_breakdown.wait_time;
+    #else
         auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_);
-        if (obj_.ptr == nullptr && check_timeout(start, remote_dereference_timeout)) {
-            DEBUG_PANIC("Dereference timeout");
-            return;
-        }
-        local_obj_addr = obj_.ptr;
-        local_object_lkey = obj_.lkey;
-    }
+    #endif
+    DEBUG_ASSERT(obj_.ptr, "Failed to allocate object in thread local slab cache");
+    local_obj_addr = obj_.ptr;
+    local_object_lkey = obj_.lkey;
 
     // 3. Send ec::ec_k rdma_read requests to remote nodes
+    #if (BREAKDOWN_EXP)
+        auto start_slab_transfer = std::chrono::high_resolution_clock::now();
+    #endif
     uint64_t remote_splits[ec::ec_k];
     uint32_t remote_split_rkeys[ec::ec_k];
     uint64_t remote_parity;
@@ -463,6 +490,11 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
             complete_num++;
         }
     }
+
+    #if (BREAKDOWN_EXP)
+        auto end_slab_transfer = std::chrono::high_resolution_clock::now();
+        breakdown.slab_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(end_slab_transfer - start_slab_transfer).count();
+    #endif
     // Do EC
     u_char *recov[ec::ec_k];
     u_char *corrupted[1];
@@ -485,6 +517,10 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
         // }
         DEBUG_PANIC("Failed to read object");
     }
+    #if (BREAKDOWN_EXP)
+        auto end_ec = std::chrono::high_resolution_clock::now();
+        breakdown.do_ec += std::chrono::duration_cast<std::chrono::nanoseconds>(end_ec - end_slab_transfer).count();
+    #endif
 
     // 5. Set the object pointer to the local object
     uint64_t cur_pointer_content = pointer_.load();
@@ -498,6 +534,10 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
         common::error("Failed to set pointer content, cur: %lx, new: %lx", cur_pointer_content, new_pointer_content);
         DEBUG_PANIC("Failed to set pointer content");
     }
+    #if (BREAKDOWN_EXP)
+        auto pointer_set_end= std::chrono::high_resolution_clock::now();
+        breakdown.pointer_set_local += std::chrono::duration_cast<std::chrono::nanoseconds>(pointer_set_end - end_ec).count();
+    #endif
 
     // 6. Free remote objects and free stripe metadata
     for (int i = 0; i < ec::ec_m; i++) {
@@ -509,11 +549,22 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
         }
     }
     delete stripe;
+    #if (BREAKDOWN_EXP)
+        breakdown.release_resource += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - pointer_set_end).count();
+    #endif
 }
 
 void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id,
     std::chrono::high_resolution_clock::time_point start,
+#if (BREAKDOWN_EXP)
+    uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown) {
+#else
     uint32_t remote_dereference_timeout) {
+#endif
+
+    #if (BREAKDOWN_EXP)
+        auto start_get_stripe = std::chrono::high_resolution_clock::now();
+    #endif
     // 1. Get stripe metadata from stripe_map
     ec::ObjectStripe *stripe = nullptr;
     void *local_obj_addr = nullptr;
@@ -546,19 +597,31 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
             remote_offset[i] = stripe->get_parity_offset(i - ec::ec_k);
         }
     }
+    #if (BREAKDOWN_EXP)
+        auto end_get_stripe = std::chrono::high_resolution_clock::now();
+        breakdown.get_slab += std::chrono::duration_cast<std::chrono::nanoseconds>(end_get_stripe - start_get_stripe).count();
+    #endif
 
     // 2. Allocate an object in threadlocal cache
-    while (!local_obj_addr) {
+    #if (BREAKDOWN_EXP)
+        mm::breakdown_memory_alloc alloc_breakdown;
+        memset(&alloc_breakdown, 0, sizeof(mm::breakdown_memory_alloc));
+        auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_, &alloc_breakdown);
+        uint64_t alloc_time = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc).count();
+        breakdown.slab_allocation += (alloc_time - alloc_breakdown.wait_time);
+        breakdown.wait_memory_free += alloc_breakdown.wait_time;
+    #else
         auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_);
-        if (obj_.ptr == nullptr && check_timeout(start, remote_dereference_timeout)) {
-            DEBUG_PANIC("Dereference timeout");
-            return;
-        }
-        local_obj_addr = obj_.ptr;
-        local_object_lkey = obj_.lkey;
-    }
+    #endif
+    DEBUG_ASSERT(obj_.ptr, "Failed to allocate object in thread local slab cache");
+    local_obj_addr = obj_.ptr;
+    local_object_lkey = obj_.lkey;
+
 
     // 3. Send ec::ec_k rdma_read requests to remote nodes
+    #if (BREAKDOWN_EXP)
+        auto start_transfer = std::chrono::high_resolution_clock::now();
+    #endif
     uint64_t remote_splits[ec::ec_k];
     uint32_t remote_split_rkeys[ec::ec_k];
     int remote_nodes_id[ec::ec_k];
@@ -629,6 +692,10 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
         // }
         DEBUG_PANIC("Failed to read object");
     }
+    #if (BREAKDOWN_EXP)
+        auto end_transfer = std::chrono::high_resolution_clock::now();
+        breakdown.slab_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(end_transfer - start_transfer).count();
+    #endif
 
     // 5. Set the object pointer to the local object
     uint64_t cur_pointer_content = pointer_.load();
@@ -642,6 +709,10 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
         common::error("Failed to set pointer content, cur: %lx, new: %lx", cur_pointer_content, new_pointer_content);
         DEBUG_PANIC("Failed to set pointer content");
     }
+    #if (BREAKDOWN_EXP)
+        auto pointer_set_end= std::chrono::high_resolution_clock::now();
+        breakdown.pointer_set_local += std::chrono::duration_cast<std::chrono::nanoseconds>(pointer_set_end - end_transfer).count();
+    #endif
 
     // 6. Free remote objects and free stripe metadata
     for (int i = 0; i < ec::ec_m; i++) {
@@ -653,6 +724,9 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
         }
     }
     delete stripe;
+    #if (BREAKDOWN_EXP)
+        breakdown.release_resource += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - pointer_set_end).count();
+    #endif
 }
 
 
@@ -703,6 +777,7 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
     uint32_t local_object_lkey = 0;
     while (!local_obj_addr) {
         mm::breakdown_memory_alloc alloc_breakdown;
+        memset(&alloc_breakdown, 0, sizeof(mm::breakdown_memory_alloc));
         auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_, &alloc_breakdown);
         local_obj_addr = obj_.ptr;
         local_object_lkey = obj_.lkey;
@@ -833,8 +908,15 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
 
 void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote_slab_id, uint32_t offset,
     std::chrono::high_resolution_clock::time_point start,
+#if (BREAKDOWN_EXP)
+    uint32_t remote_dereference_timeout, int failure_node_id, RemoteDereferenceBreakDown &breakdown) {
+#else
     uint32_t remote_dereference_timeout, int failure_node_id) {
+#endif
     auto object_size_ = mm::size_map.class_to_size(size_class_);
+    #if (BREAKDOWN_EXP)
+        auto start_get_slab = std::chrono::high_resolution_clock::now();
+    #endif
     // Get slab metadata from slabid_to_slab_map
     auto slab_remote = mm::find_slab(remote_slab_id);
     if (slab_remote == nullptr) {
@@ -855,12 +937,18 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
         }
     }
     auto current_size_class = slab_remote->get_size_class();
+    #if (BREAKDOWN_EXP)
+        auto end_get_slab = std::chrono::high_resolution_clock::now();
+        auto duration_get_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(end_get_slab - start_get_slab);
+        breakdown.get_slab += duration_get_slab.count();
+    #endif
 
     // Allocate a new object in threadlocal cache
     void *local_obj_addr = nullptr;
     uint32_t local_object_lkey = 0;
     while (!local_obj_addr) {
         mm::breakdown_memory_alloc alloc_breakdown;
+        memset(&alloc_breakdown, 0, sizeof(mm::breakdown_memory_alloc));
         auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_, &alloc_breakdown);
         local_obj_addr = obj_.ptr;
         local_object_lkey = obj_.lkey;
@@ -882,6 +970,10 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
             break;
         }
     }
+
+    #if (BREAKDOWN_EXP)
+        auto start_transfer= std::chrono::high_resolution_clock::now();
+    #endif
     int remote_node_id = slab_remote->get_node_id();
     if (remote_node_id != failure_node_id) {
         // Start transferring object
@@ -920,6 +1012,9 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
             common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
             exit(1);
         }
+        #if (BREAKDOWN_EXP)
+            breakdown.slab_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - start_transfer).count();
+        #endif
     } else {
         auto stripe = (ec::SlabStripe *)slab_remote->get_stripe();
         if (stripe == nullptr) {
@@ -994,6 +1089,10 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
                 complete_num++;
             }
         }
+        #if (BREAKDOWN_EXP)
+            auto end_transfer = std::chrono::high_resolution_clock::now();
+            breakdown.slab_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(end_transfer - start_transfer).count();
+        #endif
         // Do EC
         u_char *recov[ec::ec_k];
         u_char *corrupted[1];
@@ -1010,9 +1109,15 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
             // }
             DEBUG_PANIC("Failed to read object");
         }
+        #if (BREAKDOWN_EXP)
+            auto end_ec = std::chrono::high_resolution_clock::now();
+            breakdown.do_ec += std::chrono::duration_cast<std::chrono::nanoseconds>(end_ec - end_transfer).count();
+        #endif
     }
 
-
+    #if (BREAKDOWN_EXP)
+        auto start_pointer_set = std::chrono::high_resolution_clock::now();
+    #endif
     // Set new pointer
     #if (DEBUG_OBJ_METADATA)
         pthread_spin_lock(&remote_reverse_pointer_map_lock);
@@ -1039,9 +1144,9 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
 
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
-    auto cur3 = std::chrono::high_resolution_clock::now();
-    auto duration_set_pointer = std::chrono::duration_cast<std::chrono::nanoseconds>(cur3 - cur2);
-    breakdown.pointer_set_local += duration_set_pointer.count();
+        auto cur3 = std::chrono::high_resolution_clock::now();
+        auto duration_set_pointer = std::chrono::duration_cast<std::chrono::nanoseconds>(cur3 - start_pointer_set);
+        breakdown.pointer_set_local += duration_set_pointer.count();
     #endif
     // ===================== Breakdown ==========================
 
@@ -1141,6 +1246,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     while (true) {
         #if (BREAKDOWN_EXP)
             mm::breakdown_memory_alloc alloc_breakdown;
+            memset(&alloc_breakdown, 0, sizeof(alloc_breakdown));
             new_slab = mm::l_thread_slab_cache->allocate_slab(slab_remote->get_size_class(), &alloc_breakdown);
         #else
             new_slab = mm::l_thread_slab_cache->allocate_slab(slab_remote->get_size_class());
@@ -1368,7 +1474,8 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
     auto start = std::chrono::high_resolution_clock::now();
     int try_count = 0;
 #if (BREAKDOWN_EXP)
-    RemoteDereferenceBreakDown breakdown = {0, 0, 0, 0, 0, 0, 0};
+    RemoteDereferenceBreakDown breakdown;
+    memset(&breakdown, 0, sizeof(RemoteDereferenceBreakDown));
     int if_remote_access = 0;
     auto function_start = start;
     if (UNLIKELY(breakdown_exp_stop__ == 1)) {
@@ -1402,7 +1509,22 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 if (eval) {
                     if_remote_access = 1;
                 }
-                fetch_remote_object_cross_coding(slab_id, offset, start, remote_dereference_timeout, breakdown);
+                if (coding_method == mm::CodingMethod::CROSS_CODING) {
+                    uint32_t offset = get_object_slot(_rp);
+                    uint64_t slab_id = _rp & slab_id_mask;
+                    if (is_degraded_read()) {
+                        fetch_remote_object_cross_coding_degraded(slab_id, offset, start, remote_dereference_timeout, get_failure_node_id(), breakdown);
+                    } else {
+                        fetch_remote_object_cross_coding(slab_id, offset, start, remote_dereference_timeout, breakdown);
+                    }
+                } else {
+                    ec::stripe_id_t stripe_id = _rp & stripe_id_mask;
+                    if (is_degraded_read()) {
+                        fetch_remote_object_self_coding_degraded(stripe_id, start, remote_dereference_timeout, get_failure_node_id(), breakdown);
+                    } else {
+                        fetch_remote_object_self_coding(stripe_id, start, remote_dereference_timeout, breakdown);
+                    }
+                }
                 #else
                 if (coding_method == mm::CodingMethod::CROSS_CODING) {
                     uint32_t offset = get_object_slot(_rp);

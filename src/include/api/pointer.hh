@@ -23,6 +23,7 @@ struct RemoteDereferenceBreakDown {
     uint32_t wait_memory_free = 0;
     uint32_t slab_allocation = 0;
     uint32_t slab_transfer = 0;
+    uint32_t do_ec = 0;
     uint32_t pointer_set_local = 0;
     uint32_t put_slab_into_global_list = 0;
     uint32_t release_resource = 0;
@@ -175,6 +176,15 @@ private:
 
 #if (BREAKDOWN_EXP)
     void fetch_remote_object_cross_coding(uint64_t remote_slab_id, uint32_t offset,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
+    void fetch_remote_object_cross_coding_degraded(uint64_t remote_slab_id, uint32_t offset,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, int failure_node_id, RemoteDereferenceBreakDown &breakdown);
+    void fetch_remote_object_self_coding_degraded(ec::stripe_id_t stripe_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, int failure_node_id, RemoteDereferenceBreakDown &breakdown);
+    void fetch_remote_object_self_coding(ec::stripe_id_t stripe_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
 #else
