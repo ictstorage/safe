@@ -1,6 +1,7 @@
 #include "mm/filtering.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
+#include "common/mem_op.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/mm.hh"
 #include "mm/sizemap.hh"
@@ -34,7 +35,7 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
         pages_num += global_slab_cache.other_slabs_count_[size_class].load();
     }
     while (filtering_termination == 0) {
-        uint32_t hotness_decrease = 8;
+        uint32_t hotness_decrease = 1;
         uint32_t hotness_threshold_low = 2;
 
         auto filter_pages_threshold = pages_num / 2; // Can be adjusted to a smaller value
@@ -263,7 +264,13 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                                    hot_buffer_[size_class]->get_start_addr()) +
                                hot_buffer_next_pos_[size_class] *
                                    size_map.class_to_size(size_class);
-                memcpy(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class));
+                auto object_size = size_map.class_to_size(size_class);
+                if (new_obj_addr % 8 != 0 || (uint64_t)object_addr % 8 != 0 || object_size % 8 != 0) {
+                    memcpy(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class));
+                } else {
+                    // Use memcpy_movsq for better performance
+                    common::memcpy_movsq(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class) / 8);
+                }
                 hot_buffer_next_pos_[size_class]++;
             } else {
                 if (cold_buffer_next_pos_[size_class] == size_map.get_object_num_per_slab(size_class)) {
@@ -301,7 +308,13 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
                                    cold_buffer_[size_class]->get_start_addr()) +
                                cold_buffer_next_pos_[size_class] *
                                    size_map.class_to_size(size_class);
-                memcpy(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class));
+                auto object_size = size_map.class_to_size(size_class);
+                if (new_obj_addr % 8 != 0 || (uint64_t)object_addr % 8 != 0 || object_size % 8 != 0) {
+                    memcpy(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class));
+                } else {
+                    // Use memcpy_movsq for better performance
+                    common::memcpy_movsq(reinterpret_cast<void*>(new_obj_addr), object_addr, size_map.class_to_size(size_class) / 8);
+                }
                 cold_buffer_next_pos_[size_class]++;
             }
 
