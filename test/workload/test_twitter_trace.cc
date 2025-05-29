@@ -40,6 +40,11 @@ volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 
 #define IF_RECORD_LATECY 0
+#define PAUSE_BY_TIMEOUT 1
+
+// IF_RECORD_LATENCY and PAUSE_BY_TIMEOUT only one can be enabled at the same time
+static_assert(IF_RECORD_LATECY != 1 || PAUSE_BY_TIMEOUT == 0,
+    "IF_RECORD_LATECY and PAUSE_BY_TIMEOUT cannot be enabled at the same time");
 #if IF_RECORD_LATECY
 void dump_lats() {
     FILE *fp = fopen("obj_deref_lats.txt", "w");
@@ -85,6 +90,21 @@ void dump_lats() {
         exit(0); \
     } while (0)
 #else
+#if PAUSE_BY_TIMEOUT
+#define START_DEREF(x) \
+    do { \
+    } while (0)
+#define RECORD_LATENCY(x) \
+    do { \
+        if (exit_flag == 1) { \
+            while(true); \
+        } \
+    } while (0)
+#define EXIT_RECORD(x) \
+    do { \
+        exit_flag = 1; \
+    } while (0)
+#else
 #define START_DEREF(x) \
     do { \
     } while (0)
@@ -94,6 +114,7 @@ void dump_lats() {
 #define EXIT_RECORD(x) \
     do { \
     } while (0)
+#endif
 #endif
 
 
