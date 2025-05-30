@@ -3,11 +3,16 @@ import re
 import sys
 from remote.start_mn_nohup import start_all_mn_runtime
 from remote.start_mn_nohup import kill_all_mn_runtime
+import server_coor
+
 
 def run_experiments(degraded=False):
     # Configuration
-    object_sizes = ['512B', '1KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '96KiB', '128KiB']
-    borders = ['256B', '1MiB']
+    # object_sizes = ['512B', '1KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '96KiB', '128KiB']
+    object_sizes = ['16KiB']
+    # borders = ['256B', '1MiB']
+    borders = ['256B']
+    # borders = ['1MiB']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
@@ -47,9 +52,9 @@ def run_experiments(degraded=False):
                 # Print the command's full stdout and stderr to the console
                 # Showing what the experiment produced.
                 # if process.stdout:
-                #     print("--- Experiment STDOUT ---")
-                #     print(process.stdout.strip())
-                #     print("--- End of STDOUT ---")
+                    # print("--- Experiment STDOUT ---")
+                    # print(process.stdout.strip())
+                    # print("--- End of STDOUT ---")
                 
                 if process.stderr:
                     print("--- Experiment STDERR ---")
@@ -145,4 +150,23 @@ def run_experiments(degraded=False):
     print("All experiments finished.")
 
 if __name__ == "__main__":
-    run_experiments(False)
+    degraded = True
+    if len(sys.argv) > 1 and sys.argv[1] == "--no-degraded":
+        degraded = False
+        print("[EXP]Running experiments without degraded mode.")
+    else:
+        print("[EXP]Running experiments with degraded mode.")
+    c = server_coor.Coordinator()
+    exc = True# Set to True if you want to use exclusive lock
+    # if you want to wait for the lock, use c.lock instead
+    server_list = ["48", "35", "36", "42", "49", "45"]
+    if c.trylock(server_list, is_exclusive=exc):
+        try:
+            # do your experiment
+            run_experiments(degraded)
+        except:
+            print("An error occurred during the experiments.")
+        finally:
+            c.unlock(server_list, is_exclusive=exc)
+    else:
+        print("failed to acquire server_coordinator's lock")
