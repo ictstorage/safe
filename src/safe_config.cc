@@ -54,6 +54,7 @@ void SafeConfig::add_options() {
     add_option('z', "object_size", "Object size", true, 7);
     add_option(' ', "border", "Border of self-coding and cross-coding, only used when granularity == object", true, 8);
     add_option(' ', "degraded", "Degraded mode, one machine will be assumed failed", false, 9);
+    add_option(' ', "evictor_num", "Thread number of evicting", true, 10);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -226,6 +227,18 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
         }
         case 9: {
             degraded_mode = true;
+            break;
+        }
+        case 10: {
+            if (cur_arg == "") {
+                common::error("Evictor thread number is empty");
+                std::exit(1);
+            }
+            evict_threads_num = std::stoi(cur_arg);
+            if (evict_threads_num <= 0) {
+                common::error("Evictor thread number should be larger than 0");
+                std::exit(1);
+            }
             break;
         }
         default:{

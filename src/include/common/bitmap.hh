@@ -40,6 +40,15 @@ public:
         return true;
     }
 
+    // Count the number of bits set to 1
+    uint32_t count() {
+        uint32_t count = 0;
+        for (int i = 0; i < size_ / 64 + 1; i++) {
+            count += __builtin_popcountll(bitmap_[i]);
+        }
+        return count;
+    }
+
     std::string to_string() {
         std::string res;
         for (int i = 0; i < size_ / 64 + 1; i++) {

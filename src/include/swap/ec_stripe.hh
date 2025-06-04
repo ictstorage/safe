@@ -126,24 +126,8 @@ extern unsigned char *encode_matrix, *decode_matrix;
 extern unsigned int decode_index[KMAX];
 extern unsigned char *invert_matrix, *g_tbls, *g_de_tbls;
 
-static inline void ec_init(int failure_node = -1) {
-    int nerrs, nsrcerrs;
-    encode_matrix = new unsigned char[KMAX * MMAX];
-    decode_matrix = new unsigned char[KMAX * MMAX];
-    invert_matrix = new unsigned char[KMAX * KMAX];
-    unsigned char src_in_err[TEST_SOURCES], src_err_list[TEST_SOURCES];
-    g_tbls = new unsigned char[KMAX * KMAX];
-    g_de_tbls = new unsigned char[KMAX * KMAX];
-
-    gf_gen_cauchy1_matrix(encode_matrix, ec_m, ec_k);
-    ec_init_tables(ec_k, ec_p, &encode_matrix[ec_k * ec_k], g_tbls);
-    if (failure_node >= 0 && failure_node < ec_k) {
-        memset(src_in_err, 0, TEST_SOURCES);
-        gen_err_list(src_err_list, src_in_err, &nerrs, &nsrcerrs, ec_k, ec_m, failure_node);
-        gf_gen_decode_matrix(encode_matrix, decode_matrix, invert_matrix, decode_index, src_err_list, src_in_err, nerrs, nsrcerrs, ec_k, ec_m);
-        ec_init_tables(ec_k, nerrs, decode_matrix, g_de_tbls);
-    }
-}
+void ec_init(int failure_node = -1);
+void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount);
 
 using stripe_id_t = uint64_t;
 
@@ -168,6 +152,7 @@ public:
         }
         return slabs_[index];
     }
+
 
 private:
     uint8_t stripe_holes;

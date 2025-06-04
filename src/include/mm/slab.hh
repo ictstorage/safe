@@ -154,6 +154,13 @@ public:
         node_id_ = node_id;
     }
 
+    int get_available_slot_num() {
+        pthread_spin_lock(&bitmap_lock_);
+        int occupied = bitmap->count();
+        pthread_spin_unlock(&bitmap_lock_);
+        return object_slot_num_per_slab_ - occupied;
+    }
+
     uint32_t lkey;
     uint32_t rkey;
 
