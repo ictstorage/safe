@@ -5,6 +5,7 @@
 #include "mm/filtering.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
+#include "mm/remote_slab_list.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
@@ -67,6 +68,7 @@ void safe_init(int argc, char **argv) {
         }
         for (int i = 0; i < remote_nodes_num; i++) {
             mm::r_pageheaps.push_back(new mm::PageHeap(r_capacity_per_node, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, false, i));
+            mm::r_slabs_lists.push_back(new mm::RemoteSlabLists(i));
         }
     }
 

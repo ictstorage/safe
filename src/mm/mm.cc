@@ -2,6 +2,7 @@
 #include "common/debug_assert.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
+#include "mm/remote_slab_list.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include <atomic>
@@ -17,6 +18,7 @@ const SizeMap size_map;
 GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
 std::vector<PageHeap *> r_pageheaps;
+std::vector<RemoteSlabLists *> r_slabs_lists;
 
 //==============================================================================
 // Slab ID

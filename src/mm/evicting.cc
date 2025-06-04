@@ -276,11 +276,14 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
     for (int i = 0; i < ec::ec_k; i++) {
         auto remote_slab = remote_slabs[i];
         remote_slab->set_stat(SlabStatus::REMOTE);
+        r_slabs_lists[remote_slab->get_node_id()]->insert_slab(remote_slab);
     }
 
     for (int i = ec::ec_k; i < ec::ec_m; i++) {
         auto remote_slab = remote_slabs[i];
         remote_slab->set_stat(SlabStatus::PARITY);
+        // Parity slabs are not inserted to remote slab lists
+        // r_slabs_lists[remote_slab->get_node_id()]->insert_slab(remote_slab);
     }
 }
 

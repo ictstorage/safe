@@ -4,6 +4,8 @@
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
+#include "mm/remote_slab_list.hh"
+#include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
 #include "swap/ec_stripe.hh"
@@ -18,6 +20,7 @@ namespace mm {
 
 extern PageHeap *l_pageheap;
 extern std::vector<PageHeap *> r_pageheaps;
+extern std::vector<RemoteSlabLists *> r_slabs_lists;
 extern thread_local ThreadSlabCache *l_thread_slab_cache;
 
 // Add new slab to slabid_to_slab_map
@@ -67,6 +70,34 @@ inline void report_memory_statistics() {
     common::info("Hot: %ld, Local Cold: %ld, Unfiltered: %ld, Other: %ld", hot, cold, unfiltered, other);
     common::info("Hot/Cold: %f", (double)(hot + other + unfiltered) / (cold + data_pages_num_));
     common::info("==================================================================");
+}
+
+static inline void statistics_remote_usage_lists() {
+    uint64_t total_data_amount = 0;
+    uint64_t total_holes_amount = 0;
+    uint64_t total_frag_amount = 0;
+
+    for (int i = 0; i < size_map.get_size_class_num(); i++) {
+        uint64_t data_amount_ = 0;
+        uint64_t holes_amount_ = 0;
+        uint64_t frag_amount_ = 0;
+        ec::statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_);
+        if (data_amount_ == 0 && holes_amount_ == 0 && frag_amount_ == 0) {
+            continue; // Skip empty size classes
+        }
+        common::info("Object size: %lu, Slab size: %lu, Data ratio: %f, Holes ratio: %f, Frag ratio: %f",
+                    size_map.class_to_size(i), size_map.class_to_pages(i) * page_size_,
+                    (double)data_amount_ / (data_amount_ + holes_amount_ + frag_amount_),
+                    (double)holes_amount_ / (data_amount_ + holes_amount_ + frag_amount_),
+                    (double)frag_amount_ / (data_amount_ + holes_amount_ + frag_amount_));
+        total_data_amount += data_amount_;
+        total_holes_amount += holes_amount_;
+        total_frag_amount += frag_amount_;
+    }
+    common::info("Total Data Ratio: %f, Total Holes Ratio: %f, Total Frag Ratio: %f",
+                (double)total_data_amount / (total_data_amount + total_holes_amount + total_frag_amount),
+                (double)total_holes_amount / (total_data_amount + total_holes_amount + total_frag_amount),
+                (double)total_frag_amount / (total_data_amount + total_holes_amount + total_frag_amount));
 }
 
 } // namespace mm

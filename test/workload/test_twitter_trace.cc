@@ -2,6 +2,7 @@
 #include "api/pointer.hh"
 #include "common/debug_info.hh"
 #include "mm/evicting.hh"
+#include "mm/mm.hh"
 #include "mm/page.hh"
 #include "mm/pageheap.hh"
 #include "mm/sizemap.hh"
@@ -479,6 +480,11 @@ int main(int argc, char **argv) {
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
+                #if PAUSE_BY_TIMEOUT
+                    common::info("PAUSE");
+                    mm::statistics_remote_usage_lists();
+                    while (true);
+                #endif
             }
             if (duration.count() > 600 * 1000) {
                 break;
