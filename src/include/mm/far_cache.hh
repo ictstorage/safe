@@ -10,6 +10,7 @@
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
 #include "mm/mm.hh"
+#include "swap/ec_stripe.hh"
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -121,9 +122,16 @@ public:
         // Update the next index
         cur_object_allocated_slabs_[size_class].next_idx++;
         if (slot_idx == object_num_per_slab - 1) {
-            // TODO: Old slab need to be managed
-            // Put the old slab back to list
-            slab->set_stat(SlabStatus::REMOTE);
+            // Old slab need to be managed
+            auto node_id = slab->get_node_id();
+            if (node_id >= ec::ec_k) {
+                slab->set_stat(SlabStatus::PARITY);
+                // Parity slabs are not inserted to remote slab lists
+                // r_slabs_lists[node_id]->insert_slab(slab);
+            } else {
+                slab->set_stat(SlabStatus::REMOTE);
+                r_slabs_lists[node_id]->insert_slab(slab);
+            }
         }
         // Get the remote key
         auto rkey = cur_object_allocated_slabs_[size_class].slab->rkey;

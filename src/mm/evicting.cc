@@ -251,7 +251,7 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
     for (int i = 0; i < ec::ec_m; i++) {
         auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(local_slabs[0]->get_size_class());
         if (remote_slab == nullptr) {
-            common::error("Failed to allocate remote slab from node id: %d", i);
+            common::error("Failed to allocate remote slab from node id: %d, ip: %s", i, net::g_net_res->remote_ips[i].c_str());
             DEBUG_PANIC("Failed to allocate remote slab");
             exit(1);
         }

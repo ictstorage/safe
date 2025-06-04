@@ -363,11 +363,16 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
     }
     for (int i = 0; i < ec::ec_m; i++) {
         remote_slabs[i] = stripe->get_slab(i);
-        if (remote_slabs[i] == nullptr || (remote_slabs[i]->get_stat() != mm::SlabStatus::REMOTE
-                && remote_slabs[i]->get_stat() != mm::SlabStatus::THREAD_LOCAL)) {
-            common::error("Failed to find slab in stripe");
-            DEBUG_PANIC("Failed to find slab in stripe");
+        if (remote_slabs[i] == nullptr) {
+            common::error("Failed to find slab in stripe, remote slab is null");
+            DEBUG_PANIC("Failed to find slab in stripe, remote slab is null");
             return;
+        }
+        auto stat = remote_slabs[i]->get_stat();
+        if (stat != mm::SlabStatus::REMOTE
+            && stat != mm::SlabStatus::PARITY
+            && stat != mm::SlabStatus::THREAD_LOCAL) {
+            common::error("Failed to find slab in stripe, remote slab status: %d", stat);
         }
         if (i < ec::ec_k) {
             remote_offset[i] = stripe->get_object_offset(i);
@@ -544,7 +549,9 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
         remote_slabs[i]->clear_slot(remote_offset[i]);
         // Slab Status can be THREAD_LOCAL or REMOTE
         // If THREAD_LOCAL, it means the slab is stilled used for object allocation
-        if (remote_slabs[i]->is_empty() && remote_slabs[i]->get_stat() == mm::SlabStatus::REMOTE) {
+        if (remote_slabs[i]->is_empty()
+            && (remote_slabs[i]->get_stat() == mm::SlabStatus::REMOTE
+            || remote_slabs[i]->get_stat() == mm::SlabStatus::PARITY)) {
             mm::r_pageheaps[remote_slabs[i]->get_node_id()]->release_slab(remote_slabs[i]);
         }
     }
@@ -585,11 +592,16 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
     }
     for (int i = 0; i < ec::ec_m; i++) {
         remote_slabs[i] = stripe->get_slab(i);
-        if (remote_slabs[i] == nullptr || (remote_slabs[i]->get_stat() != mm::SlabStatus::REMOTE
-                && remote_slabs[i]->get_stat() != mm::SlabStatus::THREAD_LOCAL)) {
-            common::error("Failed to find slab in stripe");
-            DEBUG_PANIC("Failed to find slab in stripe");
+        if (remote_slabs[i] == nullptr) {
+            common::error("Failed to find slab in stripe, remote slab is null");
+            DEBUG_PANIC("Failed to find slab in stripe, remote slab is null");
             return;
+        }
+        auto stat = remote_slabs[i]->get_stat();
+        if (stat != mm::SlabStatus::REMOTE
+            && stat != mm::SlabStatus::PARITY
+            && stat != mm::SlabStatus::THREAD_LOCAL) {
+            common::error("Failed to find slab in stripe, remote slab status: %d", stat);
         }
         if (i < ec::ec_k) {
             remote_offset[i] = stripe->get_object_offset(i);
@@ -719,7 +731,9 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
         remote_slabs[i]->clear_slot(remote_offset[i]);
         // Slab Status can be THREAD_LOCAL or REMOTE
         // If THREAD_LOCAL, it means the slab is stilled used for object allocation
-        if (remote_slabs[i]->is_empty() && remote_slabs[i]->get_stat() == mm::SlabStatus::REMOTE) {
+        if (remote_slabs[i]->is_empty() 
+            && (remote_slabs[i]->get_stat() == mm::SlabStatus::REMOTE
+            || remote_slabs[i]->get_stat() == mm::SlabStatus::PARITY)) {
             mm::r_pageheaps[remote_slabs[i]->get_node_id()]->release_slab(remote_slabs[i]);
         }
     }
@@ -1157,7 +1171,7 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
     if (slab_remote->is_empty()) {
         // auto __slab = mm::find_slab_and_remove(remote_slab_id);
         // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
-        // mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+        mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
     }
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
