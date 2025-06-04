@@ -24,6 +24,12 @@ def main():
         print("[EXP]Killing all MN runtimes...")
         kill_all_mn_runtime()
         print("[EXP]All MN runtimes killed.")
+    elif command == "build":
+        try:
+            subprocess.run(["python3", "scripts/build.py"], check=True)
+            print("[EXP]Build completed successfully.")
+        except subprocess.CalledProcessError as e:
+            print(f"[EXP]Build failed: {e}")
 
 
 if __name__ == "__main__":

@@ -8,17 +8,17 @@ import server_coor
 
 def run_experiments(degraded=False):
     # Configuration
-    # object_sizes = ['512B', '1KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '96KiB', '128KiB']
-    object_sizes = ['16KiB']
-    # borders = ['256B', '1MiB']
-    borders = ['256B']
+    object_sizes = ['512B', '1KiB', '4KiB', '8KiB']
+    # ['16KiB', '32KiB', '64KiB', '96KiB', '128KiB', '256KiB']
+    borders = ['256B', '1MiB']
     # borders = ['1MiB']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
         "./build/test/swap/test_sc_and_cc",
-        "-c", "1GiB", "-r", "300GiB", "-t", "32", "-g", "object"
+        "-c", "1GiB", "-r", "300GiB", "-t", "20", "-g", "object",
+        "--evictor_num", "20"
     ]
 
     if degraded:
@@ -51,10 +51,10 @@ def run_experiments(degraded=False):
 
                 # Print the command's full stdout and stderr to the console
                 # Showing what the experiment produced.
-                # if process.stdout:
-                    # print("--- Experiment STDOUT ---")
-                    # print(process.stdout.strip())
-                    # print("--- End of STDOUT ---")
+                if process.stdout:
+                    print("--- Experiment STDOUT ---")
+                    print(process.stdout.strip())
+                    print("--- End of STDOUT ---")
                 
                 if process.stderr:
                     print("--- Experiment STDERR ---")
@@ -70,10 +70,10 @@ def run_experiments(degraded=False):
                         "throughput_kops": f"Command Error (code {process.returncode})"
                     })
                     print("-" * 40)
-                    # Exit the experiment
-                    kill_all_mn_runtime(1)
-                    print("[EXP]MN runtime killed successfully.")
-                    exit(0)
+                    # # Exit the experiment
+                    # kill_all_mn_runtime(1)
+                    # print("[EXP]MN runtime killed successfully.")
+                    # exit(0)
 
                 
                 # Extract throughput from stdout

@@ -133,9 +133,6 @@ int main(int argc, char **argv) {
                 exit_flag = 1;
                 break;
             }
-            if (duration.count() > 600 * 1000) {
-                break;
-            }
         }
     });
 
