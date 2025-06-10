@@ -142,6 +142,8 @@ private:
     std::set<Slab *, SlabComparatorWithSize> free_large_slab_set;
     int free_large_slab_num;
 
+    std::unordered_map<Slab *, int> debug_slab_map;
+
     // Same as TCMalloc, PageHeap uses a global spinlock to protect the data structures
     pthread_spinlock_t pageheap_lock;
 

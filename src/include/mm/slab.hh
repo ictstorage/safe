@@ -73,12 +73,18 @@ public:
         }
         stat = s;
         if (s == SlabStatus::FREE) {
+            pthread_spin_lock(&bitmap_lock_);
             if (bitmap != nullptr) {
                 delete bitmap;
             }
             bitmap = nullptr;
+            pthread_spin_unlock(&bitmap_lock_);
             object_slot_num_per_slab_ = 0;
             stripe_ = nullptr;
+        }
+
+        if (s == SlabStatus::THREAD_LOCAL) {
+            release_lock.store(321);
         }
 
         if (s == SlabStatus::TRANSFERRING) {

@@ -148,6 +148,9 @@ public:
             if_accessed_after_swap_in = false;
         }
     #endif
+    // for debugging
+    mm::Slab *r_slab_ = nullptr;
+    int r_offset = -1;
 
 private:
     std::atomic<uint64_t> pointer_;

@@ -29,7 +29,7 @@
 namespace safe {
 
 #define BREAKDOW_POINTER_SET 0
-
+#define RELEASE_SLAB_ON_SWAPPING 0
 uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
 
@@ -552,7 +552,10 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
         if (remote_slabs[i]->is_empty()
             && (remote_slabs[i]->get_stat() == mm::SlabStatus::REMOTE
             || remote_slabs[i]->get_stat() == mm::SlabStatus::PARITY)) {
-            mm::r_pageheaps[remote_slabs[i]->get_node_id()]->release_slab(remote_slabs[i]);
+            #if (RELEASE_SLAB_ON_SWAPPING)
+                // Release the slab to page heaps
+                mm::r_pageheaps[remote_slabs[i]->get_node_id()]->release_slab(remote_slabs[i]);
+            #endif
         }
     }
     delete stripe;
@@ -731,10 +734,13 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
         remote_slabs[i]->clear_slot(remote_offset[i]);
         // Slab Status can be THREAD_LOCAL or REMOTE
         // If THREAD_LOCAL, it means the slab is stilled used for object allocation
-        if (remote_slabs[i]->is_empty() 
+        if (remote_slabs[i]->is_empty()
             && (remote_slabs[i]->get_stat() == mm::SlabStatus::REMOTE
             || remote_slabs[i]->get_stat() == mm::SlabStatus::PARITY)) {
-            mm::r_pageheaps[remote_slabs[i]->get_node_id()]->release_slab(remote_slabs[i]);
+            #if (RELEASE_SLAB_ON_SWAPPING)
+                // Release the slab to page heaps
+                mm::r_pageheaps[remote_slabs[i]->get_node_id()]->release_slab(remote_slabs[i]);
+            #endif
         }
     }
     delete stripe;
@@ -904,7 +910,10 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
     if (slab_remote->is_empty()) {
         // auto __slab = mm::find_slab_and_remove(remote_slab_id);
         // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
-        mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+        #if (RELEASE_SLAB_ON_SWAPPING)
+            // Release the slab to page heaps
+            mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+        #endif
     }
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
@@ -1171,7 +1180,10 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
     if (slab_remote->is_empty()) {
         // auto __slab = mm::find_slab_and_remove(remote_slab_id);
         // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
-        mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+        #if (RELEASE_SLAB_ON_SWAPPING)
+            // Release the slab to page heaps
+            mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+        #endif
     }
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)

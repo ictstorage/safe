@@ -12,6 +12,8 @@
 #include "mm/mm.hh"
 #include "swap/ec_stripe.hh"
 #include <cstdint>
+#include <cstdio>
+#include <pthread.h>
 #include <unordered_map>
 #include <vector>
 
@@ -101,6 +103,7 @@ public:
             if (slab_new == nullptr) {
                 return {0, nullptr, 0, 0};
             }
+            DEBUG_ASSERT(slab_new->get_stat() == mm::SlabStatus::THREAD_LOCAL, "Slab status should be THREAD_LOCAL");
             cur_object_allocated_slabs_[size_class].slab = slab = slab_new;
             cur_object_allocated_slabs_[size_class].next_idx = next_idx = 0;
             // Allocate a remote_slab_id for the slab
@@ -119,9 +122,14 @@ public:
         {
             DEBUG_ASSERT(slot_idx != object_num_per_slab, "Slab index should not be equal to object num per slab");
         }
+        // Mark the slot as used
+        // Assert that the slot is not marked yet
+        DEBUG_ASSERT(slab->test_slot(next_idx) == false, "Slot should not be marked yet");
+        slab->mark_slot(next_idx);
         // Update the next index
         cur_object_allocated_slabs_[size_class].next_idx++;
         if (slot_idx == object_num_per_slab - 1) {
+            DEBUG_ASSERT(cur_object_allocated_slabs_[size_class].next_idx == object_num_per_slab, "Next index should be equal to object num per slab");
             // Old slab need to be managed
             auto node_id = slab->get_node_id();
             if (node_id >= ec::ec_k) {
@@ -135,8 +143,6 @@ public:
         }
         // Get the remote key
         auto rkey = cur_object_allocated_slabs_[size_class].slab->rkey;
-        // Mark the slot as used
-        slab->mark_slot(next_idx);
         // Return the object address and remote key
         return {object_addr, slab, cur_object_allocated_slabs_[size_class].slab_id, slot_idx};
     }

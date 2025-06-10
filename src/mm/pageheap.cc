@@ -8,6 +8,7 @@
 #include <asm-generic/errno.h>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <infiniband/verbs.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -170,12 +171,14 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
             *got = slab_got;
             for (uint32_t i = 0; i < num_can_split; i++) {
                 slabs[slab_got - num_can_split + i]->set_stat(SlabStatus::THREAD_LOCAL);
+                // debug_slab_map[slabs[slab_got - num_can_split + i]] = 1;
             }
         } else {
             slabs[slab_got] = slab;
             slab_got++;
             *got = slab_got;
             slab->set_stat(SlabStatus::THREAD_LOCAL);
+            // debug_slab_map[slab] = 1;
         }
     }
     used_pages_ += slab_got * num_pages;
@@ -424,6 +427,13 @@ Slab *PageHeap::try_merge_right_slab(Slab *slab) {
 }
 
 void PageHeap::release_slab(Slab *slab) {
+    auto release_slab_lock_res = slab->try_release_slab_lock();
+    if (!release_slab_lock_res) {
+        common::info("Release slab %p failed, slab is already released by another thread", slab->get_start_addr());
+        // Slab will be released by the owner thread.
+        return;
+    }
+    // printf("Release slab %p, thread: %ld, stat : %d\n", slab, pthread_self(), slab->get_stat());
     pthread_spin_lock(&pageheap_lock);
     #if (BREAKDOWN_RELEASE_SLAB)
         // std::chrono::time_point<std::chrono::high_resolution_clock> start;
@@ -432,6 +442,41 @@ void PageHeap::release_slab(Slab *slab) {
         // }
     #endif
     stat_check();
+    // Find slab in debug_slab_map
+    // auto found = debug_slab_map.find(slab);
+    // if (found == debug_slab_map.end()) {
+    //     common::error("Release slab %p, but it is not found in debug_slab_map", slab);
+    //     DEBUG_PANIC("Release slab failed: slab is not found in debug_slab_map");
+    //     pthread_spin_unlock(&pageheap_lock);
+    //     return;
+    // }
+
+    // if (found->second == 0) {
+    //     common::error("Release slab %p, but it is already released", slab);
+    //     DEBUG_PANIC("Release slab failed: slab is already released");
+    //     pthread_spin_unlock(&pageheap_lock);
+    //     return;
+    // }
+    // debug_slab_map[slab] = 0;
+    auto slab_stat = slab->get_stat();
+    if (slab_stat == SlabStatus::FREE) {
+        // Already released, do nothing.
+        common::error("Release slab %p, but it is already free", slab->get_start_addr());
+        pthread_spin_unlock(&pageheap_lock);
+        return;
+    }
+
+    if (node_id_ != -1 && (slab_stat == SlabStatus::THREAD_LOCAL || slab_stat == SlabStatus::INVALID)) {
+        // If the slab is THREAD_LOCAL or INVALID, we need to release it to remote node.
+        // If the slab is REMOTE or PARITY, we can release it directly.
+        if (slab_stat == SlabStatus::THREAD_LOCAL) {
+            common::error("Release slab %p, but it is THREAD_LOCAL", slab->get_start_addr());
+            DEBUG_PANIC("Release slab failed: slab is THREAD_LOCAL");
+            pthread_spin_unlock(&pageheap_lock);
+            return;
+        }
+    }
+
     slab->set_stat(SlabStatus::FREE);
     free_pages_ += slab->get_num_pages();
     used_pages_ -= slab->get_num_pages();
