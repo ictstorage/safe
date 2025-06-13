@@ -8,17 +8,15 @@ import server_coor
 
 def run_experiments(degraded=False):
     # Configuration
-    object_sizes = ['512B', '1KiB', '4KiB', '8KiB']
-    # ['16KiB', '32KiB', '64KiB', '96KiB', '128KiB', '256KiB']
+    object_sizes = ['512B', '1KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '96KiB', '128KiB', '256KiB']
     borders = ['256B', '1MiB']
-    # borders = ['1MiB']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
-        "./build/test/swap/test_sc_and_cc",
-        "-c", "1GiB", "-r", "300GiB", "-t", "20", "-g", "object",
-        "--evictor_num", "20"
+        "./build_release/test/swap/test_sc_and_cc",
+        "-c", "1GiB", "-r", "300GiB", "-t", "18", "-g", "object",
+        "--evictor_num", "26"
     ]
 
     if degraded:
@@ -51,10 +49,10 @@ def run_experiments(degraded=False):
 
                 # Print the command's full stdout and stderr to the console
                 # Showing what the experiment produced.
-                if process.stdout:
-                    print("--- Experiment STDOUT ---")
-                    print(process.stdout.strip())
-                    print("--- End of STDOUT ---")
+                # if process.stdout:
+                #     print("--- Experiment STDOUT ---")
+                #     print(process.stdout.strip())
+                #     print("--- End of STDOUT ---")
                 
                 if process.stderr:
                     print("--- Experiment STDERR ---")
@@ -63,6 +61,8 @@ def run_experiments(degraded=False):
 
                 if process.returncode != 0:
                     print(f"[EXP]Warning: Command exited with code {process.returncode}")
+                    # print current time
+                    print(f"[EXP]Current time: {subprocess.run(['date'], capture_output=True, text=True).stdout.strip()}")
                     # Store error information for this run
                     results_summary.append({
                         "object_size": obj_size,

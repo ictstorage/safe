@@ -12,7 +12,7 @@ def start_mn_runtime(server_ip, cpu_param, mem_param, quiet):
     """
     kill_processes_on_server(server_ip, "safe_mn_runtime", quiet)
     executor = RemoteCommandExecutor(server_ip)
-    executor.execute_async(f"numactl {cpu_param} {mem_param} ./safe/build/mn/safe_mn_runtime safe/rdma_config.json")
+    executor.execute_async(f"numactl {cpu_param} {mem_param} ./safe/build_release/mn/safe_mn_runtime safe/rdma_config.json")
 
 def kill_all_mn_runtime(quiet=0):
     # Read remote_ips.txt
