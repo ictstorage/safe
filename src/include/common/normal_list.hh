@@ -56,6 +56,10 @@ public:
         return head;
     }
 
+    LinkedListNode<T>* get_tail() {
+        return tail;
+    }
+
     T pop_front() {
         if (!head) return T();
         LinkedListNode<T>* node = head;
@@ -106,6 +110,23 @@ public:
         tail = newNode;
     }
 
+    void remove(LinkedListNode<T>* node) {
+        if (!node) return;
+        if (node->prev) {
+            node->prev->next = node->next;
+        } else {
+            head = node->next;
+        }
+        if (node->next) {
+            node->next->prev = node->prev;
+        } else {
+            tail = node->prev;
+        }
+        delete node;
+    }
+
+    // Search for a value in the list
+    // And remove it if found
     void remove(T value) {
         LinkedListNode<T>* current = head;
         while (current && current->data != value) {

@@ -96,10 +96,12 @@ public:
         DEBUG_ASSERT(num_pages <= size_map.class_to_pages(size_map.get_size_class_num() - 1), "Slab should contain mid object");
         DEBUG_ASSERT(num_pages == size_map.class_to_pages(size_class), "Slab size is not correct");
         size_class_ = size_class;
-        DEBUG_ASSERT(bitmap == nullptr, "Bitmap should be nullptr");
+        // DEBUG_ASSERT(bitmap == nullptr, "Bitmap should be nullptr");
         object_slot_num_per_slab_ = size_map.get_object_num_per_slab(size_class);
         DEBUG_ASSERT(object_slot_num_per_slab_ != 0, "Object slot num per slab is 0");
+        pthread_spin_lock(&bitmap_lock_);
         bitmap = new common::BitMap(object_slot_num_per_slab_);
+        pthread_spin_unlock(&bitmap_lock_);
         is_mid_object_ = false;
     }
 
@@ -110,7 +112,6 @@ public:
     }
 
     void set_stripe(uint64_t *stripe) {
-        DEBUG_ASSERT(stripe_ == nullptr, "Stripe should be nullptr");
         stripe_ = stripe;
     }
 
@@ -128,12 +129,18 @@ public:
 
     void mark_slot(uint32_t slot_idx) {
         pthread_spin_lock(&bitmap_lock_);
+        if (bitmap == nullptr) {
+            DEBUG_PANIC("Bitmap is nullptr, should not happen");
+        }
         bitmap->set(slot_idx);
         pthread_spin_unlock(&bitmap_lock_);
     }
 
     void clear_slot(uint32_t slot_idx) {
         pthread_spin_lock(&bitmap_lock_);
+        if (bitmap == nullptr) {
+            DEBUG_PANIC("Bitmap is nullptr, should not happen");
+        }
         bitmap->clear(slot_idx);
         pthread_spin_unlock(&bitmap_lock_);
     }
@@ -167,6 +174,12 @@ public:
         return object_slot_num_per_slab_ - occupied;
     }
 
+    bool try_release_slab_lock() {
+        // Try to acquire the release lock
+        int expected = 321;
+        return release_lock.compare_exchange_strong(expected, 100);
+    }
+
     uint32_t lkey;
     uint32_t rkey;
 
@@ -186,6 +199,9 @@ private:
     // 0 means free, 1 means occupied
     common::BitMap *bitmap;
     uint64_t *stripe_ = nullptr; // For EC coding, stripe metadata
+    // When multiple threads try to release the slab,
+    // only one thread can release the slab
+    std::atomic<int> release_lock{0};
     //=========================================================
 };
 

@@ -2,14 +2,19 @@
 #define __EC_STRIPE_HH__
 
 #include "common/macros.hh"
+#include "common/normal_list.hh"
+#include "mm/sizemap.hh"
 #include "mm/slab.hh"
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <isa-l/erasure_code.h>
 #include <isa-l/igzip_lib.h>
+#include <memory>
 #include <pthread.h>
 #include <unordered_map>
+#include <vector>
 namespace ec {
 
 constexpr int ec_k = 4;
@@ -131,12 +136,14 @@ void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *ho
 
 using stripe_id_t = uint64_t;
 
+constexpr uint8_t stripe_holes_mask = (1 << ec_k) - 1;
+
 // Every stripe has ec_k + ec_p slabs
 // Used for cross-coding
 class SlabStripe {
 public:
     SlabStripe(int slab_num, mm::Slab **slabs);
-    ~SlabStripe();
+    ~SlabStripe() {}
     DISALLOW_COPY_AND_MOVE(SlabStripe);
 
     // Get stripe id
@@ -153,9 +160,29 @@ public:
         return slabs_[index];
     }
 
+    uint8_t get_holes() const {
+        return stripe_holes.load();
+    }
+
+    void set_stripe_holes(int index) {
+        if (index < 0 || index >= ec_k) {
+            common::error("SlabStripe: index out of range");
+            DEBUG_PANIC("SlabStripe: index out of range");
+            return;
+        }
+        uint8_t current_holes = stripe_holes.load();
+        // CAS until success
+        // Set the hole bit 0
+        uint8_t new_holes = current_holes & (~(1 << index));
+        while (!stripe_holes.compare_exchange_strong(current_holes, new_holes)) {
+            // Keep trying until successful
+            current_holes = stripe_holes.load();
+        }
+    }
+
 
 private:
-    uint8_t stripe_holes;
+    std::atomic<uint8_t> stripe_holes;
     stripe_id_t stripe_id;
     mm::Slab *slabs_[ec_m];
 };
@@ -241,6 +268,154 @@ private:
 };
 
 ObjectStripe *object_stripe_find_and_remove(stripe_id_t stripe_id);
+
+struct SlabStripeList {
+    common::LinkedList<SlabStripe*> list;
+    int stripe_num = 0; // Number of stripes in the list
+    pthread_spinlock_t lock;
+
+    SlabStripeList() {
+        if (pthread_spin_init(&lock, PTHREAD_PROCESS_PRIVATE) != 0) {
+            common::error("Failed to initialize spinlock for SlabStripeList");
+            DEBUG_PANIC("Failed to initialize spinlock in SlabStripeList");
+        }
+        list = common::LinkedList<SlabStripe*>();
+    }
+    ~SlabStripeList() {
+        pthread_spin_destroy(&lock);
+    }
+};
+
+enum FIND_MESHABLE_STRIPE_RESULT {
+    FIND_MESHABLE_STRIPE_SUCCESS = 101,
+    FIND_EMPTY_STRIPE = 201,
+    FIND_MESHABLE_STRIPE_FAILED = 301
+};
+
+// Virtual class for SlabStripeLists
+class SlabStripeListsGeneric {
+public:
+    SlabStripeListsGeneric() = default;
+    virtual ~SlabStripeListsGeneric() {}
+    DISALLOW_COPY_AND_MOVE(SlabStripeListsGeneric);
+
+    virtual void add_new_stripe(int size_class, SlabStripe *stripe) = 0;
+    virtual FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2) = 0;
+    virtual bool lock_current_size_class(int size_class) = 0;
+    virtual void unlock_current_size_class(int size_class) = 0;
+};
+
+extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_;
+
+// Trivial lock implementation for SlabStripeLists
+class SlabStripeListsLock : public SlabStripeListsGeneric {
+public:
+    SlabStripeListsLock(int num_size_classes) {
+        if (num_size_classes <= 0) {
+            common::error("SlabStripeListsLock: num_size_classes should be greater than 0");
+            DEBUG_PANIC("SlabStripeListsLock: num_size_classes should be greater than 0");
+            return;
+        }
+
+        if (num_size_classes > mm::size_map.get_size_class_num()) {
+            common::error("SlabStripeListsLock: num_size_classes should be less than or equal to size class number");
+            DEBUG_PANIC("SlabStripeListsLock: num_size_classes should be less than or equal to size class number");
+            return;
+        }
+
+        num_size_classes_ = num_size_classes;
+        for (int i = 0; i < num_size_classes; i++) {
+            sc_lists_.push_back(SlabStripeList());
+        }
+    }
+    ~SlabStripeListsLock() {}
+    DISALLOW_COPY_AND_MOVE(SlabStripeListsLock);
+
+    void add_new_stripe(int size_class, SlabStripe *stripe) {
+        if (size_class < 0 || size_class >= num_size_classes_) {
+            common::error("SlabStripeListsLock: size_class out of range");
+            DEBUG_PANIC("SlabStripeListsLock: size_class out of range");
+            return;
+        }
+        auto &list = sc_lists_[size_class];
+        (void)pthread_spin_lock(&list.lock);
+        list.list.insert_head(stripe);
+        list.stripe_num++;
+        (void)pthread_spin_unlock(&list.lock);
+    }
+
+    FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2);
+
+    // Implement lock and unlock methods
+    // Just do nothing for this trivial implementation
+    bool lock_current_size_class(int size_class) {
+        return true; // No-op for this trivial implementation
+    }
+    void unlock_current_size_class(int size_class) {
+        // No-op for this trivial implementation
+    }
+private:
+    std::vector<SlabStripeList> sc_lists_;
+    int num_size_classes_;
+    int max_try_times= 64; // From MESH paper
+};
+
+class SlabStripeListsLockFree : public SlabStripeListsGeneric {
+public:
+    SlabStripeListsLockFree(int num_size_classes);
+    ~SlabStripeListsLockFree();
+    DISALLOW_COPY_AND_MOVE(SlabStripeListsLockFree);
+
+    // Prepares a size class for scanning.
+    // Acquires a lock to mark the size class as being scanned for this session.
+    // Swaps the roles of UsingList and ScanList.
+    // Ensures that additions to the list that becomes the ScanList are complete.
+    bool lock_current_size_class(int size_class);
+
+    // Adds a new stripe to the UsingList for the specified size_class.
+    void add_new_stripe(int size_class, SlabStripe* stripe);
+
+    // Finds two "meshable" stripes in the ScanList for the specified size_class.
+    // This method should be called by the thread that holds the scan lock
+    // (i.e., after calling lock_current_size_class).
+    // If two meshable stripes are found, they are pointed to by stripe1 and stripe2,
+    // removed from the ScanList, and the function returns true. Otherwise, returns false.
+    // The definition of "meshable" depends on specific application logic.
+    FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe** stripe1, SlabStripe** stripe2);
+
+    // Releases the lock marking the size class as being scanned,
+    // indicating the scan session is complete for this size_class.
+    void unlock_current_size_class(int size_class);
+private:
+        struct PerSizeClassStripList {
+            PerSizeClassStripList() {
+                _using_list.store(&_list_1);
+                _scan_list.store(&_list_2);
+                if (pthread_spin_init(&_scan_lock_try, PTHREAD_PROCESS_PRIVATE) != 0) {
+                    common::error("Failed to initialize spinlock for PerSizeClassStripList");
+                    DEBUG_PANIC("Failed to initialize spinlock in PerSizeClassStripList");
+                }
+            }
+            ~PerSizeClassStripList() {
+                pthread_spin_destroy(&_scan_lock_try);
+            }
+
+            // List exposed to evicting threads
+            std::atomic<SlabStripeList *> _using_list;
+            // List exposed to scanning threads
+            std::atomic<SlabStripeList *> _scan_list;
+
+            SlabStripeList _list_1;
+            SlabStripeList _list_2;
+            // Scan time is long
+            // Use trylock to avoid blocking
+            pthread_spinlock_t _scan_lock_try;
+        };
+
+    std::vector<PerSizeClassStripList> sc_lists_;
+    int num_size_classes_;
+    int max_try_times = 64; // From MESH paper
+};
 
 } // namespace ec
 #endif // __EC_STRIPE_HH__
