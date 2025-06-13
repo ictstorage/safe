@@ -181,7 +181,7 @@ void Evicting::evicting_execute() {
         #endif
         // Iterate all size classes from large to small
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
-        if (used_page_ratio < 0.7) {
+        if (used_page_ratio < THRESHOLD) {
             // If free page ratio is low, sleep for a while
             usleep(1000 * 100);
             continue;
@@ -528,6 +528,10 @@ void Evicting::self_coding(Slab *slab) {
             // If CAS failed, set slab->set_slot(slot_idx)
             slab->clear_slot(slot_idx);
         }
+        { // DEBUG
+            rp->r_slab_ = remote_slabs[0];
+            rp->r_offset = remote_slots[0].slot_idx;
+        }
         #if (BREAKDOWN_EVICTING)
             auto end_set_pointer_remote = std::chrono::high_resolution_clock::now();
             auto set_pointer_remote_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_set_pointer_remote - end_transfer_parity);
@@ -644,7 +648,7 @@ int Evicting::evicting_one_size_class(int size_class) {
         #endif
         evcited += batch_num * page_num;
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
-        if (used_page_ratio < 0.88) {
+        if (used_page_ratio < THRESHOLD) {
             break;
         }
     }

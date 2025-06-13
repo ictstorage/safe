@@ -1,6 +1,7 @@
 #ifndef MM_HH
 #define MM_HH
 
+#include "common/concurrent_map.hh"
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
@@ -17,6 +18,8 @@
 #define BREAKDOWN_EXP 0
 
 namespace mm {
+
+#define THRESHOLD 0.88
 
 extern PageHeap *l_pageheap;
 extern std::vector<PageHeap *> r_pageheaps;
