@@ -29,7 +29,7 @@
 namespace safe {
 
 #define BREAKDOW_POINTER_SET 0
-#define RELEASE_SLAB_ON_SWAPPING 0
+#define RELEASE_SLAB_ON_SWAPPING 1
 uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
 
@@ -520,6 +520,10 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
         // for (int i = 0; i < ec::ec_k; i++) {
         //     common::error("Write to %lx, read to %lx", stripe->debug_get_rma_write_remote_object_addr(i), remote_splits[i]);
         // }
+        // Print remote slab and offset
+        common::error("This Remote slabs: %p, offset : %d", r_slab_, r_offset);
+        auto rp_read_from = reinterpret_cast<RemotablePointer*>(rma_read_content);
+        common::error("Read Remote slabs: %p, offset : %d", rp_read_from->r_slab_, rp_read_from->r_offset);
         DEBUG_PANIC("Failed to read object");
     }
     #if (BREAKDOWN_EXP)
@@ -702,9 +706,12 @@ void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id
     uint64_t rma_read_content = *(uint64_t *)local_obj_addr;
     if (rma_read_content != (uint64_t)this) {
         common::error("Failed to read object, content: %lx, this: %lx", rma_read_content, (uint64_t)this);
-        // for (int i = 0; i < ec::ec_k; i++) {
-        //     common::error("Write to %lx, read to %lx", stripe->debug_get_rma_write_remote_object_addr(i), remote_splits[i]);
-        // }
+        for (int i = 0; i < ec::ec_k; i++) {
+            // common::error("Write to %lx, read to %lx", stripe->debug_get_rma_write_remote_object_addr(i), remote_splits[i]);
+        }
+        common::error("This Remote slabs: %p, offset : %d", r_slab_, r_offset);
+        auto rp_read_from = reinterpret_cast<RemotablePointer*>(rma_read_content);
+        common::error("Read Remote slabs: %p, offset : %d", rp_read_from->r_slab_, rp_read_from->r_offset);
         DEBUG_PANIC("Failed to read object");
     }
     #if (BREAKDOWN_EXP)
@@ -1290,7 +1297,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
             // ============================== Breakdown ==========================
             break;
         }
-        DEBUG_PANIC("Allocate slab failed in remote dereference");
+        // DEBUG_PANIC("Allocate slab failed in remote dereference");
         #if (BREAKDOWN_EXP)
             auto _time = std::chrono::duration_cast<std::chrono::nanoseconds>(alloc_breakdown.end_alloc - alloc_breakdown.start_alloc);
             breakdown.wait_memory_free += _time.count();

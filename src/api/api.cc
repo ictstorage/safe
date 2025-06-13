@@ -1,6 +1,7 @@
 #include "api/api.hh"
 #include "api/pointer.hh"
 #include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "mm/evicting.hh"
 #include "mm/filtering.hh"
 #include "mm/global_slab_cache.hh"
