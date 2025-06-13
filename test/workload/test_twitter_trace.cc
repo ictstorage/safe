@@ -41,7 +41,7 @@ volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 
 #define IF_RECORD_LATECY 0
-#define PAUSE_BY_TIMEOUT 1
+#define PAUSE_BY_TIMEOUT 0
 
 // IF_RECORD_LATENCY and PAUSE_BY_TIMEOUT only one can be enabled at the same time
 static_assert(IF_RECORD_LATECY != 1 || PAUSE_BY_TIMEOUT == 0,
@@ -397,6 +397,9 @@ void test_func(int tid, int threads_num) {
     // Start the test
     auto start_idx = traces.size() * 0.2;
     for (int i = start_idx; i < traces.size(); i++) {
+        if (exit_flag == 1) {
+            return;
+        }
         // If the key is already in the hashmap
         safe::RemotablePointer *ptr = nullptr;
         int obj_size = 0;
@@ -463,6 +466,7 @@ int main(int argc, char **argv) {
 
     // Start a thread to report memory usage
     std::thread reporter([&reporter_termination]() {
+        double final_throughput = 0.0;
         while (reporter_termination == 0) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             safe::report_memory_statistics();
@@ -473,10 +477,11 @@ int main(int argc, char **argv) {
             auto cur = std::chrono::system_clock::now();
             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start_time);
             // Calculate the dereference bandwidth
-            auto bandwidth = (((double)dereference_count * 1000) / duration.count()) / 1000;
-            common::info("Dereference throughput: %f kops", bandwidth);
+            auto throughput = (((double)dereference_count * 1000) / duration.count()) / 1000;
+            common::info("Dereference throughput: %f kops", throughput);
             mm::l_pageheap->print_breakdown();
             if (duration.count() > 30 * 1000) { // 2 minutes
+                final_throughput = throughput;
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
@@ -485,11 +490,13 @@ int main(int argc, char **argv) {
                     mm::statistics_remote_usage_lists();
                     while (true);
                 #endif
+                exit_flag = 1;
             }
             if (duration.count() > 600 * 1000) {
                 break;
             }
         }
+        common::info("[FINAL] Throughput: %f kops", final_throughput);
     });
 
     // Wait for all threads to finish

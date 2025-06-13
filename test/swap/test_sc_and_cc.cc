@@ -80,7 +80,7 @@ void test_func(int tid, int threads_num, int obj_size) {
             auto content = *reinterpret_cast<uint64_t*>(ptr);
             if (content != reinterpret_cast<uint64_t>(obj)) {
                 common::error("Object value is not the RemotablePointer address, value: %p, address: %p, size class: %d", content, reinterpret_cast<uint64_t>(obj), obj->get_size_class());
-                return;
+                // return;
             }
             obj->cancel_dereference();
             dereference_count++;
