@@ -117,6 +117,7 @@ void swapper_thread(int td_n) {
             common::info("Thread %d swapped %d objects", td_n, swap_count.load());
         }
         if (slab.swap_count == mm::size_map.get_object_num_per_slab(slab.slab->get_size_class())) {
+            DEBUG_ASSERT(slab.slab->is_empty(), "Slab should be empty after swapping all slots");
             auto stripe = reinterpret_cast<ec::SlabStripe *>(slab.slab->get_stripe());
             stripe->set_stripe_holes(slab.node_id);
         } else {

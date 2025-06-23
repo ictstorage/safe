@@ -13,17 +13,68 @@
 
 namespace net {
 
+class MNNetResource {
+public:
+    void init(std::string node_id, std::vector<std::string> nodes_ip) {
+        this->node_id = std::stoi(node_id);
+        this->nodes_ip = nodes_ip;
+        connections.resize(nodes_ip.size(), nullptr);
+    }
+
+    std::string get_node_ip(int node_id) {
+        if (node_id < 0 || node_id >= nodes_ip.size()) {
+            return "";
+        }
+        return nodes_ip[node_id];
+    }
+
+    int get_local_mn_id() {
+        return node_id;
+    }
+
+    const std::vector<std::string>& get_nodes_ip() const {
+        return nodes_ip;
+    }
+
+    void add_connection(int node_id, net::ReliableConnection *rc) {
+        if (node_id < 0 || node_id >= connections.size()) {
+            common::error("Invalid node_id: %d", node_id);
+            return;
+        }
+        if (connections[node_id] != nullptr) {
+            common::error("Connection to node %d already exists", node_id);
+            return;
+        }
+        connections[node_id] = rc;
+    }
+
+    net::ReliableConnection *get_connection(int node_id) {
+        if (node_id < 0 || node_id >= connections.size()) {
+            return nullptr;
+        }
+        return connections[node_id];
+    }
+
+private:
+    int node_id = -1;
+    std::vector<std::string> nodes_ip;
+    std::vector<net::ReliableConnection *> connections; // Connections to other MNs
+};
+extern MNNetResource mn_net_res;
+
 class GlobalNetResource {
 friend class ThreadLocalNetResource;
 public:
   GlobalNetResource(std::string device_name, int ib_port, int gid_idx,
                     std::vector<std::string> remote_ips)
       : device_name(device_name), ib_port(ib_port), gid_idx(gid_idx),
-        remote_ips(remote_ips) {}
+        remote_ips(remote_ips) {
+            memset(&first_connection, 0, sizeof(first_connection));
+        }
     ~GlobalNetResource(){}
     DISALLOW_COPY_AND_MOVE(GlobalNetResource);
 
-    static int g_init(std::string rdma_config_file = "");
+    static int g_init(std::string rdma_config_file = "", int mn = 0); // mn means if this is a MN node, if not, it is a CN node
     static void g_destroy();
 
     std::vector<std::string> remote_ips;

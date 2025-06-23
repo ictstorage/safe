@@ -3,7 +3,9 @@
 #include "net/net_resource.hh"
 #include "net/rc.hh"
 #include <cstdint>
+#include <string>
 #include <sys/mman.h>
+#include <unistd.h>
 #include <vector>
 
 std::vector<ibv_mr *> mrs;
@@ -98,6 +100,36 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
     return reply;
 }
 
+void mns_connect(int local_node_id, const std::vector<std::string> &node_ips) {
+    common::info("Connecting MNs, local node id: %d", local_node_id);
+    int node_num = node_ips.size();
+    for (int i = 0; i < node_num; i++) {
+        std::string server_ip;
+        if (i == local_node_id) {
+            // Current node will be the client
+            // Connect all server with node_id larger than local_node_id
+            usleep(10000); // Sleep for a while to ensure all nodes are ready
+            for (int j = local_node_id + 1; j < node_num; j++) {
+                server_ip = node_ips[j];
+                net::ReliableConnection *new_rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
+                    net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
+                    net::g_net_res->sge_num, net::g_net_res->get_pd(),
+                    net::tl_net_res->send_cq, net::tl_net_res->recv_cq, server_ip, 1);
+                net::mn_net_res.add_connection(j, new_rc);
+            }
+            break;
+        } else {
+            // Other nodes will be the server
+            // Wait for the client to connect
+            net::ReliableConnection *new_rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
+                net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
+                net::g_net_res->sge_num, net::g_net_res->get_pd(),
+                net::tl_net_res->send_cq, net::tl_net_res->recv_cq, "", 1);
+            net::mn_net_res.add_connection(i, new_rc);
+        }
+    }
+    common::info("All MNs connected");
+}
 
 int main(int argc, char *argv[]) {
 	common::info("Start MN runtime");
@@ -106,13 +138,16 @@ int main(int argc, char *argv[]) {
         rdma_config_file = argv[1];
     }
     common::info("RDMA config file: %s", rdma_config_file.c_str());
-    if (net::GlobalNetResource::g_init(rdma_config_file) != 0) {
+    if (net::GlobalNetResource::g_init(rdma_config_file, 1) != 0) {
         common::error("Failed to initialize RDMA (g_init)");
         return -1;
     }
+    net::tl_net_res = new net::ThreadLocalNetResource();
+
+    // Connect MNs with each other
+    mns_connect(net::mn_net_res.get_local_mn_id(), net::mn_net_res.get_nodes_ip());
 
     // First sockect connection
-    net::tl_net_res = new net::ThreadLocalNetResource();
     net::ReliableConnection first_rc(net::g_net_res->send_wr_depth,
         net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
         net::g_net_res->sge_num, net::g_net_res->get_pd(),

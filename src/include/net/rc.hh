@@ -30,7 +30,7 @@ public:
   ReliableConnection(uint32_t max_send_wr, uint32_t max_recv_wr,
                      uint32_t max_send_sge, uint32_t max_recv_sge, ibv_pd *pd,
                      ibv_cq *send_cq, ibv_cq *recv_cq, std::string server_ip,
-                     int remote_port = 7425);
+                     int mn = 0, int remote_port = 7425);
 
   // Used for client to connect to server
   ReliableConnection(uint32_t max_send_wr, uint32_t max_recv_wr,

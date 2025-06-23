@@ -9,8 +9,9 @@ namespace net {
 
 GlobalNetResource *g_net_res = nullptr;
 thread_local ThreadLocalNetResource *tl_net_res = nullptr;
+MNNetResource mn_net_res;
 
-int GlobalNetResource::g_init(std::string rdma_config_file) {
+int GlobalNetResource::g_init(std::string rdma_config_file, int mn) {
     // If rdma config file name is "", use default file name
     if (rdma_config_file == "") {
         rdma_config_file = "rdma_config.json";
@@ -46,6 +47,10 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
     std::string port = extractValue("port", content);
     std::string gid_index = extractValue("gid_index", content);
     std::string version = extractValue("version", content);
+    std::string mn_ip_index = "-1";
+    if (mn) {
+        mn_ip_index = extractValue("mn_ip_index", content);
+    }
 
     // Extract remote_ips array manually.
     std::vector<std::string> remote_ips_from_json;
@@ -67,6 +72,13 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
             }
         }
     }
+    if (mn) {
+        if (mn_ip_index == "-1") {
+            common::error("MN IP index is not set in the RDMA config file");
+            std::exit(1);
+        }
+        mn_net_res.init(mn_ip_index, remote_ips_from_json);
+    }
 
     g_net_res = new GlobalNetResource(rdma_device, std::stoi(port), std::stoi(gid_index), remote_ips_from_json);
 
@@ -81,7 +93,7 @@ int GlobalNetResource::g_init(std::string rdma_config_file) {
     }
     ibv_free_device_list(dev_list);
     if (g_net_res->ctx == nullptr) {
-        common::error("Failed to find RDMA device");
+        common::error("Failed to find RDMA device, %s", g_net_res->device_name.c_str());
         std::exit(1);
     }
 
@@ -172,6 +184,7 @@ ThreadLocalNetResource::ThreadLocalNetResource() {
         std::exit(1);
     }
 }
+
 ThreadLocalNetResource::~ThreadLocalNetResource() {
     // release cqs
     ibv_destroy_cq(send_cq);

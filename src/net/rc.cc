@@ -135,7 +135,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
                                        uint32_t max_send_sge,
                                        uint32_t max_recv_sge, ibv_pd *pd,
                                        ibv_cq *send_cq, ibv_cq *recv_cq,
-                                       std::string server_ip, int remote_port)
+                                       std::string server_ip, int mn, int remote_port)
     : max_send_wr(max_send_wr), max_recv_wr(max_recv_wr),
       max_send_sge(max_send_sge), max_recv_sge(max_recv_sge), send_cq(send_cq),
       recv_cq(recv_cq), remote_port(remote_port) {
@@ -255,8 +255,8 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         }
 
         if (connect(conn_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) < 0) {
-            common::error("Failed to connect to server");
-            exit(1);
+            common::error("Failed to connect to server %s:%d", server_ip.c_str(), remote_port);
+            DEBUG_PANIC("Failed to connect to server");
         }
     }
 
@@ -332,7 +332,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
         exit(1);
     }
 
-    if (g_net_res->first_connection[remote_node_id] == nullptr) {
+    if (g_net_res->first_connection[remote_node_id] == nullptr && mn == 0) {
         g_net_res->first_connection[remote_node_id] = this;
         // common::debug("Initial Reliable Connection established");
     }

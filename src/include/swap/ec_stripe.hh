@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <isa-l/erasure_code.h>
+#include <isa-l/gf_vect_mul.h>
 #include <isa-l/igzip_lib.h>
 #include <memory>
 #include <pthread.h>
@@ -18,7 +19,7 @@
 namespace ec {
 
 constexpr int ec_k = 4;
-constexpr int ec_p = 1;
+constexpr int ec_p = 2;
 constexpr int ec_m = ec_k + ec_p;
 
 #define TEST_SOURCES 16
@@ -182,6 +183,7 @@ public:
 
 
 private:
+    // 1 for data, 0 for hole
     std::atomic<uint8_t> stripe_holes;
     stripe_id_t stripe_id;
     mm::Slab *slabs_[ec_m];
@@ -301,6 +303,7 @@ public:
 
     virtual void add_new_stripe(int size_class, SlabStripe *stripe) = 0;
     virtual FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2) = 0;
+    virtual void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes) = 0;
     virtual bool lock_current_size_class(int size_class) = 0;
     virtual void unlock_current_size_class(int size_class) = 0;
 };
@@ -343,6 +346,8 @@ public:
         list.stripe_num++;
         (void)pthread_spin_unlock(&list.lock);
     }
+
+    void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes);
 
     FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2);
 
