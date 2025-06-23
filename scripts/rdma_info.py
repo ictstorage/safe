@@ -1,5 +1,6 @@
 import subprocess
 import json
+import argparse
 
 def run_command(command):
     """Run a system command and return the output"""
@@ -18,9 +19,10 @@ def parse_ibdev2netdev_output(output):
             devices.append((rdma_device, net_device))
     return devices
 
-def filter_show_gids_output(device):
+def filter_show_gids_output(device, mn=False):
     """Filter devices based on show_gids command output and generate JSON format output"""
     device_info = []
+    ip = ""
     try:
         command = "show_gids"
         gids_output = run_command(command)
@@ -32,12 +34,13 @@ def filter_show_gids_output(device):
                 parts = line.split()
                 gid_index = parts[2]
                 port = parts[1]
+                ip = parts[4]
                 device_info.append({
                     "rdma_device": device[0],
                     "net_device": device[1],
                     "port": port,
                     "gid_index": gid_index,
-                    "version": "v1"
+                    "version": "v1",
                 })
     except subprocess.CalledProcessError:
         return device_info
@@ -48,9 +51,21 @@ def filter_show_gids_output(device):
     for dev in device_info:
         dev["remote_ips"] = ips
 
+    # Find MN ip index in ips
+    if mn:
+        mn_ip_index = ips.index(ip) if ip in ips else -1
+        device_info.append({
+            "mn_ip_index": str(mn_ip_index),
+        })
+
     return device_info
 
 def main():
+    # Add a flag --mn to specify the command to run on MN, no need value
+    parser = argparse.ArgumentParser(description="Generate RDMA configuration in JSON format.")
+    parser.add_argument("--mn", action="store_true", help="Run command on MN")
+    args = parser.parse_args()
+
     try:
         # Run the ibdev2netdev command and parse the output
         ibdev2netdev_output = run_command("ibdev2netdev")
@@ -60,7 +75,12 @@ def main():
             return
 
         # Filter devices based on show_gids output and generate JSON format output
-        device_info = filter_show_gids_output(up_devices[0])
+
+        if  args.mn:
+            device_info = filter_show_gids_output((up_devices[0]), True)
+        else:
+            # Use the first Up device if mn_id is not provided
+            device_info = filter_show_gids_output(up_devices[0])
 
         # Print JSON format output to the console
         print(json.dumps(device_info, indent=4))

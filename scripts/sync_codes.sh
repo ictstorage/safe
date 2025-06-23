@@ -13,6 +13,8 @@ EXCLUDE_OPTIONS=(
   "--exclude=.git/**"    # 排除 .git 目录
   "--exclude=build/**"   # 排除 build 目录
   "--exclude=build_release/**"   # 排除 build 目录
+  "--exclude=.cache/**"   # 排除 build 目录
+  "--exclude=data/**"   # 排除 build 目录
   "--exclude=*.o"        # 排除所有目标文件
   "--exclude=rdma_config.json"
 )
