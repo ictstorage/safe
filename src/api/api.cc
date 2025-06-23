@@ -6,6 +6,7 @@
 #include "mm/filtering.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
+#include "mm/pageheap.hh"
 #include "mm/remote_slab_list.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
@@ -13,6 +14,7 @@
 #include "net/rc.hh"
 #include "safe_config.hh"
 #include "swap/ec_stripe.hh"
+#include "mm/rm_cmpc.hh"
 #include <chrono>
 #include <climits>
 #include <mutex>
@@ -29,6 +31,7 @@ static uint32_t object_allocation_timeout;
 static SafeConfig *config;
 std::vector<std::thread> filtering_threads;
 std::vector<std::thread> evicting_threads;
+std::vector<std::thread> rm_compact_threads;
 bool local_only = false;
 
 std::mutex rc_init_lock;
@@ -92,6 +95,14 @@ void safe_init(int argc, char **argv) {
             evicting_threads.push_back(std::thread(mm::Evicting::evicting_execute));
         }
     }
+
+    // Start remote memory compaction thread
+    if (config->remote_memory_compaction) {
+        common::info("Remote memory compaction enabled, threads num: %d", config->remote_compaction_threads_num);
+        for (int i = 0; i < config->remote_compaction_threads_num; i++) {
+            rm_compact_threads.push_back(std::thread(mm::RemoteMemoryCompaction::remote_memory_compaction_execute, mm::r_pageheaps.data()));
+        }
+    }
 }
 
 void safe_exit() {
@@ -103,6 +114,11 @@ void safe_exit() {
 
     mm::Evicting::terminate();
     for (auto &t : evicting_threads) {
+        t.join();
+    }
+
+    mm::RemoteMemoryCompaction::terminate();
+    for (auto &t : rm_compact_threads) {
         t.join();
     }
 

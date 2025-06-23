@@ -6,6 +6,7 @@
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
 #include "mm/remote_slab_list.hh"
+#include "mm/rm_cmpc.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
@@ -62,6 +63,10 @@ inline void report_memory_statistics() {
     auto other = g_stat.other_slabs_count;
 
     common::info("==================================================================");
+    auto compacted = get_remote_memory_compaction_amount();
+    if (compacted > 0) {
+        common::info("Remote memory compaction amount: %ld", compacted);
+    }
     common::info("Local mmaped pages: %ld, used pages: %ld, available pages: %ld", l_mmaped, l_used, l_available);
     common::info("Remote mmaped pages: %ld, data pages: %ld, parity_pages %ld", r_mmaped, data_pages_num_, parity_pages_num_);
     printf("\tRemote used ratio: [");

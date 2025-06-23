@@ -368,7 +368,7 @@ Slab *PageHeap::try_merge_left_slab(Slab *slab) {
         free_large_slab_num -= left_slab->get_num_pages();
     } else {
         auto _l = &free_small_slab_lists[left_slab->get_num_pages() - 1];
-        _l->remove(left_slab);
+        _l->find_and_remove(left_slab);
         free_small_slab_nums[left_slab->get_num_pages() - 1] -= left_slab->get_num_pages();
         if (free_small_slab_nums[left_slab->get_num_pages() - 1] < 0) {
             common::error("Free small slab num is negative: %d", free_small_slab_nums[left_slab->get_num_pages() - 1]);
@@ -414,7 +414,7 @@ Slab *PageHeap::try_merge_right_slab(Slab *slab) {
         free_large_slab_num -= r_slab->get_num_pages();
     } else {
         auto _l = &free_small_slab_lists[r_slab->get_num_pages() - 1];
-        _l->remove(r_slab);
+        _l->find_and_remove(r_slab);
         free_small_slab_nums[r_slab->get_num_pages() - 1] -= r_slab->get_num_pages();
         if (free_small_slab_nums[r_slab->get_num_pages() - 1] < 0) {
             common::error("Free small slab num is negative: %d", free_small_slab_nums[r_slab->get_num_pages() - 1]);

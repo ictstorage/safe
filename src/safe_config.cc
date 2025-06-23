@@ -4,7 +4,6 @@
 #include "common/string_util.hh"
 #include "mm/page.hh"
 #include <cstdlib>
-#include <infiniband/verbs_exp.h>
 #include <iostream>
 #include <string>
 
@@ -55,6 +54,7 @@ void SafeConfig::add_options() {
     add_option(' ', "border", "Border of self-coding and cross-coding, only used when granularity == object", true, 8);
     add_option(' ', "degraded", "Degraded mode, one machine will be assumed failed", false, 9);
     add_option(' ', "evictor_num", "Thread number of evicting", true, 10);
+    add_option(' ', "rm_cmpct_num", "Thread number of remote compacting", true, 11);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -239,6 +239,19 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 common::error("Evictor thread number should be larger than 0");
                 std::exit(1);
             }
+            break;
+        }
+        case 11: {
+            if (cur_arg == "") {
+                common::error("Remote memory compaction thread number is empty");
+                std::exit(1);
+            }
+            remote_compaction_threads_num = std::stoi(cur_arg);
+            if (remote_compaction_threads_num <= 0) {
+                common::error("Remote memory compaction thread number should be larger than 0");
+                std::exit(1);
+            }
+            remote_memory_compaction = true;
             break;
         }
         default:{

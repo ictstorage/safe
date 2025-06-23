@@ -211,7 +211,7 @@ Slab *ThreadSlabCache::allocate_slab(uint32_t size_class, breakdown_memory_alloc
     if (last_positions_[size_class].slot_idx == 0xFFFFFFFFULL || last_positions_[size_class].slot_idx == -1) {
         auto slab = last_positions_[size_class].last_slab->get_data();
         last_positions_[size_class].last_slab = last_positions_[size_class].last_slab->get_next();
-        ordered_slab_lists_[size_class].remove(slab);
+        ordered_slab_lists_[size_class].find_and_remove(slab);
         last_positions_[size_class].slot_idx = -1;
         if (breakdown != nullptr) {
             breakdown->wait_time = 0;
@@ -225,7 +225,7 @@ Slab *ThreadSlabCache::allocate_slab(uint32_t size_class, breakdown_memory_alloc
     if (next_slab_listnode != nullptr) {
         // Remove the slab from ordered_slab_lists_
         auto slab = next_slab_listnode->get_data();
-        ordered_slab_lists_[size_class].remove(slab);
+        ordered_slab_lists_[size_class].find_and_remove(slab);
         if (breakdown != nullptr) {
             breakdown->wait_time = 0;
             breakdown->end_alloc = std::chrono::high_resolution_clock::now();

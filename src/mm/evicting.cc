@@ -231,6 +231,7 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
         DEBUG_PANIC("Slab num should be equal to k");
         exit(1);
     }
+    int size_class = local_slabs[0]->get_size_class();
     #if (BREAKDOWN_EVICTING)
         auto start_alloc_remote_slab= std::chrono::high_resolution_clock::now();
     #endif
@@ -285,6 +286,7 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
         // Parity slabs are not inserted to remote slab lists
         // r_slabs_lists[remote_slab->get_node_id()]->insert_slab(remote_slab);
     }
+    ec::slab_stripe_lists_->add_new_stripe(size_class, stp_);
 }
 
 void Evicting::self_coding(Slab *slab) {
@@ -660,15 +662,15 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         auto start_evicting_cold_slabs = std::chrono::high_resolution_clock::now();
     #endif
     // Set E bit to slabs
-    auto slab_num = ec::ec_k;
+    auto data_slab_num = ec::ec_k;
     auto size_class = slabs[0]->get_size_class();
     auto object_num = size_map.get_object_num_per_slab(size_class);
     std::vector<safe::RemotablePointer*> rps;
     std::vector<uint64_t> e_pointer_contents; // Pointer contents with E bit set
-    rps.resize(object_num * slab_num);
-    e_pointer_contents.resize(object_num * slab_num);
+    rps.resize(object_num * data_slab_num);
+    e_pointer_contents.resize(object_num * data_slab_num);
 
-    for (int i = 0; i < slab_num; i++) {
+    for (int i = 0; i < data_slab_num; i++) {
         auto slab = slabs[i];
         for (int j = 0; j < object_num; j++) {
             if (slab->test_slot(j) == 0) {
@@ -735,7 +737,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         cur_breakdown.set_pointer_evicting = set_pointer_evicting.count();
     #endif
     // Evict cold slabs to remote node
-    for (int i = 0; i < slab_num; i++) {
+    for (int i = 0; i < data_slab_num; i++) {
         auto slab = slabs[i];
         auto remote_slab = remote_slabs[i];
         auto r_slab_id = remote_slab_id[i];
@@ -792,7 +794,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
     int poll_result;
     int complete_num = 0;
     do {
-        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, slab_num, wcs);
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, data_slab_num, wcs);
         if (poll_result < 0) {
             DEBUG_PANIC("Failed to poll send cq");
         }
@@ -803,7 +805,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             }
         }
         complete_num += poll_result;
-    } while (complete_num < slab_num);
+    } while (complete_num < data_slab_num);
 
     #if (BREAKDOWN_EVICTING)
         auto cur4 = std::chrono::high_resolution_clock::now();
@@ -845,7 +847,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
     complete_num = 0;
     memset(wcs, 0, sizeof(wcs));
     do {
-        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, slab_num, wcs);
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, data_slab_num, wcs);
         if (poll_result < 0) {
             DEBUG_PANIC("Failed to poll send cq");
         }
@@ -865,7 +867,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
     #endif
 
     // Update RemotablePointers to remote slab
-    for (int i = 0; i < slab_num; i++) {
+    for (int i = 0; i < data_slab_num; i++) {
         auto slab = slabs[i];
         auto remote_slab = remote_slabs[i];
         auto r_slab_id = remote_slab_id[i];
@@ -913,6 +915,16 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             #endif
         }
     }
+
+    // Mark all Parity slabs slots
+    for (int i = ec::ec_k; i < ec::ec_m; i++) {
+        auto remote_slab = remote_slabs[i];
+        auto object_num = size_map.get_object_num_per_slab(size_class);
+        for (int j = 0; j < object_num; j++) {
+            remote_slab->mark_slot(j);
+        }
+    }
+
     #if (BREAKDOWN_EVICTING)
         auto cur6 = std::chrono::high_resolution_clock::now();
         auto set_pointer_remote = std::chrono::duration_cast<std::chrono::nanoseconds>(cur6 - cur5);

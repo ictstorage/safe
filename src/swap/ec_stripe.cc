@@ -127,6 +127,58 @@ ObjectStripe::ObjectStripe(int object_num, uint32_t *objects_offset, int parity_
     }
 }
 
+void SlabStripeListsLock::batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes) {
+    if (size_class < 0 || size_class >= num_size_classes_) {
+        common::error("SlabStripeLists: size_class out of range");
+        DEBUG_PANIC("SlabStripeLists: size_class out of range");
+        return;
+    }
+    auto &ss_list = sc_lists_[size_class];
+    (void)pthread_spin_lock(&ss_list.lock);
+    if (ss_list.list.empty()) {
+        // If the list is empty, we will return
+        (void)pthread_spin_unlock(&ss_list.lock);
+        return;
+    }
+
+    auto head = ss_list.list.get_head();
+    // int list_num_before = ss_list.stripe_num;
+    // int count = 0;
+    // for debug
+    // common::LinkedListNode<SlabStripe*> *debug_nodes[5000];
+    // debug_nodes[0] = head;
+    while (head != nullptr) {
+        auto stripe = head->get_data();
+        // // FIXME: get weird list node here
+        // if (stripe == nullptr) {
+        //     common::info("stripe: %p", stripe);
+        //     // Dump the list for debugging
+        //     auto it = ss_list.list.get_head();
+        //     for (int i = 0; i < ss_list.stripe_num; i++) {
+        //         common::info("%p <- [%p] -> %p", it->get_prev(), it, it->get_next());
+        //         it = it->get_next();
+        //     }
+
+        //     for (int i = 0; i < count; i++) {
+        //         common::info("Debug node %d: %p", i, debug_nodes[i]);
+        //     }
+        // }
+        if (stripe->get_holes() == 0) {
+            // If the stripe is empty, we will remove it from the list
+            auto next = head->get_next();
+            ss_list.list.remove(head);
+            ss_list.stripe_num--;
+            empty_stripes.push_back(stripe);
+            head = next;
+        } else {
+            head = head->get_next();
+        }
+        // count++;
+        // debug_nodes[count] = head;
+    }
+    (void)pthread_spin_unlock(&ss_list.lock);
+}
+
 FIND_MESHABLE_STRIPE_RESULT SlabStripeListsLock::find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2) {
     auto ret = FIND_MESHABLE_STRIPE_FAILED;
     *stripe1 = *stripe2 = nullptr;
@@ -155,6 +207,7 @@ FIND_MESHABLE_STRIPE_RESULT SlabStripeListsLock::find_two_meshable_stripes(int s
     }
 
     while (try_count < max_try_times) {
+        // FIXME: release lock and re-acquire it every try
         try_count ++;
         // Rotate the list
         auto head = ss_list.list.pop_front();

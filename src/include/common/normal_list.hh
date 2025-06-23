@@ -1,6 +1,7 @@
 #ifndef NORMAL_LIST_HH
 #define NORMAL_LIST_HH
 
+#include "common/debug_assert.hh"
 namespace common {
 
 template <typename T> class LinkedList; // forward declaration
@@ -61,7 +62,7 @@ public:
     }
 
     T pop_front() {
-        if (!head) return T();
+        DEBUG_ASSERT(head != nullptr, "Cannot pop from an empty list");
         LinkedListNode<T>* node = head;
         T value = node->data;
         head = head->next;
@@ -75,7 +76,7 @@ public:
     }
 
     T pop_back() {
-        if (!tail) return T();
+        DEBUG_ASSERT(tail != nullptr, "Cannot pop from an empty list");
         LinkedListNode<T>* node = tail;
         T value = node->data;
         tail = tail->prev;
@@ -111,6 +112,7 @@ public:
     }
 
     void remove(LinkedListNode<T>* node) {
+        DEBUG_ASSERT(node != nullptr, "Cannot remove a null node");
         if (!node) return;
         if (node->prev) {
             node->prev->next = node->next;
@@ -122,28 +124,23 @@ public:
         } else {
             tail = node->prev;
         }
+        node->next = nullptr;
+        node->prev = nullptr;
+        node->data = 0;
+        // Free the memory of the node
+        // Note: This is not a good practice in production code, as it can lead to memory leaks if not handled properly.
+        // In a real-world scenario, you would want to manage memory more carefully.
         delete node;
     }
 
     // Search for a value in the list
     // And remove it if found
-    void remove(T value) {
+    void find_and_remove(T value) {
         LinkedListNode<T>* current = head;
         while (current && current->data != value) {
             current = current->next;
         }
-        if (!current) return;
-        if (current->prev) {
-            current->prev->next = current->next;
-        } else {
-            head = current->next;
-        }
-        if (current->next) {
-            current->next->prev = current->prev;
-        } else {
-            tail = current->prev;
-        }
-        delete current;
+        remove(current);
     }
 
     bool search(T value) {

@@ -1,11 +1,21 @@
 /*
 Remote Memory Compaction (rm_cmpc.hh)
 */
+#ifndef MM_RM_CMP_HH
+#define MM_RM_CMP_HH
+
 #include "mm/pageheap.hh"
+#include "mm/slab.hh"
 #include "swap/ec_stripe.hh"
 #include <cstdint>
+#include <queue>
+#include <sys/types.h>
 #include <vector>
 namespace mm {
+// Function to get the amount of remote memory compaction
+uint64_t get_remote_memory_compaction_amount();
+struct CalcDeltaContext;
+
 class RemoteMemoryCompaction {
 public:
     // Reproduce Carbink's remote memory compaction
@@ -20,7 +30,51 @@ private:
     // Returns the amount of holes compacted
     uint64_t remote_memory_compact(int size_class);
     void compact_two_stripes(int size_class);
+    CalcDeltaContext calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, int delta_num);
     void release_stripe_directly(ec::SlabStripe *stripe);
+    void calc_delta_local(Slab *valid_slab, Slab *hole_slab, void *delata_buffer);
     std::vector<PageHeap *> remote_pageheaps_;
+    // Local buffer for XOR calculation and Parity  calculation
+    std::queue<Slab *> buffer_slabs;
+    int max_buffer_slabs_ = 5; // Maximum number of 256KiB slabs in the buffer
 };
+
+// Struct for RPC-based remote memory compaction
+struct DeltaBufferOnParityNode {
+    int node_id; // Node ID of parity node
+    uint64_t addr = 0; // Address of the delta buffer on parity node
+    uint64_t rkey = 0; // Remote key for the delta buffer on parity node
+}__attribute__((packed));
+
+struct DeltaBufferOnDataNode {
+    int node_id; // Node ID of parity node
+    uint64_t addr = 0; // Address of the delta buffer on parity node
+    uint64_t lkey = 0; // Remote key for the delta buffer on parity node
+}__attribute__((packed));
+
+struct RemoteCompactInfo {
+    union CompactInfo{
+        struct {
+            int node_id; // Node ID of the node to compact
+            int slab_size;
+            uint64_t valid_slab_addr;
+            uint64_t hole_slab_addr;
+            DeltaBufferOnDataNode delta_buffer_on_data_node[ec::ec_p]; // Delta buffer on data node
+            DeltaBufferOnParityNode delta_buffer_on_parity_node[ec::ec_p]; // Delta buffer on parity node
+        } data_node_calc_delta_info;
+        struct {
+            int node_id;
+            uint64_t parity_slab_addr;
+            int hole_num;
+            DeltaBufferOnParityNode delta_buffer_on_parity_node[ec::ec_k]; // At most k holes
+        } parity_node_old_parity_info;
+    } compact_info;
+}__attribute__((packed));
+
+struct CalcDeltaContext {
+    DeltaBufferOnDataNode remote_delta_buffer[ec::ec_p];
+    DeltaBufferOnParityNode remote_parity_buffer[ec::ec_p];
+};
+
 } // namespace mm
+#endif // MM_RM_CMP_HH

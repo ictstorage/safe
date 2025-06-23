@@ -29,7 +29,7 @@
 namespace safe {
 
 #define BREAKDOW_POINTER_SET 0
-#define RELEASE_SLAB_ON_SWAPPING 1
+#define RELEASE_SLAB_ON_SWAPPING 0
 uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
 
@@ -920,6 +920,10 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
         #if (RELEASE_SLAB_ON_SWAPPING)
             // Release the slab to page heaps
             mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+        #else
+            // Set Stripe Hole
+            auto stripe = reinterpret_cast<ec::SlabStripe*>(slab_remote->get_stripe());
+            stripe->set_stripe_holes(slab_remote->get_node_id());
         #endif
     }
     // ===================== Breakdown ==========================
@@ -1191,6 +1195,7 @@ void RemotablePointer::fetch_remote_object_cross_coding_degraded(uint64_t remote
             // Release the slab to page heaps
             mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
         #endif
+        // TODO: Add stripe hole
     }
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
@@ -1486,8 +1491,14 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
     #endif
     // ============================== Breakdown ==========================
 
-    // release remote slab
-    mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+    #if (RELEASE_SLAB_ON_SWAPPING)
+        // release remote slab
+        mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+    #else
+        // Set Stripe Hole
+        auto stripe = reinterpret_cast<ec::SlabStripe*>(slab_remote->get_stripe());
+        stripe->set_stripe_holes(slab_remote->get_node_id());
+    #endif
 
     //================================ Breakdown ==========================
     #if (BREAKDOWN_EXP)
