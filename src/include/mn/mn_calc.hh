@@ -7,7 +7,7 @@ enum MNCalcTaskType {
     UpdateParity = 505,
     CalcDelta = 506,
     DeltaSended = 507,
-    Empty
+    EmptyCalc
 };
 
 struct ParityInfo {
@@ -22,5 +22,8 @@ struct MNCalcTask {
 
 struct MNCalcReply {
 }__attribute__((packed));
+
+void mn_calc_init();
+void execute_mn_calc_task(const MNCalcTask &task);
 
 #endif // __MN_CALC_HH__

@@ -72,7 +72,7 @@ RemoteSlabInfo ReliableConnection::req_mem(size_t len) {
     }
 
     // Send a task to remote node
-    MNTask task;
+    MNTask task{};
     task.task_type = MNTaskType::RegisterMemory;
     task.register_memory_size = len;
     memcpy(send_buf, &task, sizeof(task));
@@ -388,7 +388,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
 
     //==========================================================================
     // Exchange QP information with remote node
-    MNTask task;
+    MNTask task{};
     MNReply reply;
     task.task_type = MNTaskType::QPConnect;
     task.info = QPConnectInfo{qp->qp_num, g_net_res->get_port_attr().lid, g_net_res->get_gid()};

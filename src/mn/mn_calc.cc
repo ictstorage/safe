@@ -1,7 +1,9 @@
 #include "mn/mn_calc.hh"
 #include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "net/net_resource.hh"
 #include "swap/ec_stripe.hh"
+#include "isa-l/gf_vect_mul.h"
 #include <cstdint>
 #include <cstring>
 #include <queue>
@@ -43,8 +45,9 @@ void execute_mn_calc_task(const MNCalcTask &task) {
                 gf_vect_mul(block_size, tbl_ij, (void *)delta_buffer_on_data_node.addr, (void *)delta_buffer_on_data_node.addr);
             }
             // Send two RDMA write requests to parity nodes
-            auto rc = net::mn_net_res.get_connection(task.remote_compact_info.compact_info.data_node_calc_delta_info.node_id);
             for (int i = 0; i < ec::ec_p; i++) {
+                auto rc = net::mn_net_res.get_connection(task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i].node_id);
+                DEBUG_ASSERT(rc != nullptr, "Remote connection should not be null");
                 uint64_t local_buffer =  task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_data_node[i].addr;
                 uint64_t remote_buffer = task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i].addr;
                 uint64_t lkey = task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_data_node[i].lkey;
@@ -72,19 +75,26 @@ void execute_mn_calc_task(const MNCalcTask &task) {
                 }
             }
 
-            // Poll send completion
-            ibv_wc wc;
+            // Poll send completion ec::ec_p times
+            ibv_wc wcs[ec::ec_p];
             int poll_result;
-
-            // Send DeltaSended task to parity nodes
-
+            int complete_num = 0;
+            while (complete_num < ec::ec_p) {
+                memset(&wcs, 0, sizeof(wcs));
+                poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_p, wcs);
+                if (poll_result < 0) {
+                    common::error("Failed to poll send cq");
+                    DEBUG_PANIC("Failed to poll send cq");
+                }
+                complete_num += poll_result;
+            }
             break;
         }
         case MNCalcTaskType::DeltaSended: {
             // Handle the case where delta is sent to parity nodes
             break;
         }
-        case MNCalcTaskType::Empty:
+        case MNCalcTaskType::EmptyCalc:
             break;
         default:
             common::error("Unknown MNCalcTask type");

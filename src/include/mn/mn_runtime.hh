@@ -1,12 +1,14 @@
 #ifndef __MN_RUNTIME_HH__
 #define __MN_RUNTIME_HH__
 
+#include "mn/mn_calc.hh"
 #include "net/rc.hh"
 #include <cstdint>
 
 enum MNTaskType {
     RegisterMemory = 42,
     QPConnect,
+    Calc,
     Exit,
     Empty
 };
@@ -16,6 +18,7 @@ struct MNTask {
     union {
         uint64_t register_memory_size;
         net::QPConnectInfo info;
+        MNCalcTask calc_task;
     };
 }__attribute__((packed));
 

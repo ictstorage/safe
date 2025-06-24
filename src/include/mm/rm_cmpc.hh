@@ -37,6 +37,8 @@ private:
     // Local buffer for XOR calculation and Parity  calculation
     std::queue<Slab *> buffer_slabs;
     int max_buffer_slabs_ = 5; // Maximum number of 256KiB slabs in the buffer
+    bool rpc_compact = true;
+    Slab *remote_buffer[ec::ec_m][ec::ec_p];
 };
 
 // Struct for RPC-based remote memory compaction

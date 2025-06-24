@@ -9,6 +9,7 @@
 #include <memory>
 #include <pthread.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <vector>
 
 namespace ec {
@@ -142,27 +143,9 @@ void SlabStripeListsLock::batch_remove_empty_stripes(int size_class, std::vector
     }
 
     auto head = ss_list.list.get_head();
-    // int list_num_before = ss_list.stripe_num;
-    // int count = 0;
-    // for debug
-    // common::LinkedListNode<SlabStripe*> *debug_nodes[5000];
-    // debug_nodes[0] = head;
+    int count = 0;
     while (head != nullptr) {
         auto stripe = head->get_data();
-        // // FIXME: get weird list node here
-        // if (stripe == nullptr) {
-        //     common::info("stripe: %p", stripe);
-        //     // Dump the list for debugging
-        //     auto it = ss_list.list.get_head();
-        //     for (int i = 0; i < ss_list.stripe_num; i++) {
-        //         common::info("%p <- [%p] -> %p", it->get_prev(), it, it->get_next());
-        //         it = it->get_next();
-        //     }
-
-        //     for (int i = 0; i < count; i++) {
-        //         common::info("Debug node %d: %p", i, debug_nodes[i]);
-        //     }
-        // }
         if (stripe->get_holes() == 0) {
             // If the stripe is empty, we will remove it from the list
             auto next = head->get_next();
@@ -173,8 +156,7 @@ void SlabStripeListsLock::batch_remove_empty_stripes(int size_class, std::vector
         } else {
             head = head->get_next();
         }
-        // count++;
-        // debug_nodes[count] = head;
+        count++;
     }
     (void)pthread_spin_unlock(&ss_list.lock);
 }

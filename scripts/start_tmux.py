@@ -80,10 +80,10 @@ def start_safe_mn_runtime():
                 subprocess.run(["tmux", "select-layout", "-t", f"{session_name}:2", "tiled"])
             subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", f"ssh {ip}", "C-m"])
             subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", "cd ~/safe", "C-m"])
-            subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", "numactl " + cpu_param_list[i] + " " + mem_param_list[i] + " ./build/mn/safe_mn_runtime", "C-m"])
+            subprocess.run(["tmux", "send-keys", "-t", f"{session_name}:2", "numactl " + cpu_param_list[i] + " " + mem_param_list[i] + " ./build_release/mn/safe_mn_runtime", "C-m"])
         except Exception as e:
             print(f"Error starting MN runtime on {ip}: {e}")
-    
+
     # Bind key tmux bind s setw synchronize-panes
     subprocess.run(["tmux", "bind", "s", "setw", "synchronize-panes"])
 

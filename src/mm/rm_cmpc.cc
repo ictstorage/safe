@@ -7,6 +7,7 @@
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
 #include "mn/mn_calc.hh"
+#include "mn/mn_runtime.hh"
 #include "net/net_resource.hh"
 #include "swap/ec_stripe.hh"
 #include <cstdint>
@@ -44,6 +45,12 @@ RemoteMemoryCompaction::RemoteMemoryCompaction(PageHeap **remote_pageheaps) {
         }
         buffer_slabs.push(slab);
         buffer_num++;
+    }
+
+    for (int i = 0; i < ec::ec_m; i++) {
+        for (int j = 0; j < ec::ec_p; j++) {
+            remote_buffer[i][j] = remote_pageheaps_[i]->allocate_slab(256);
+        }
     }
 }
 RemoteMemoryCompaction::~RemoteMemoryCompaction() {
@@ -109,12 +116,14 @@ void post_recv_from_parity(int *parity_nodes_id) {
 
 }
 
-CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, int delta_num) {
+CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, int parity_num) {
     DEBUG_ASSERT(valid_slab != nullptr && hole_slab != nullptr, "Valid slab and hole slab should not be null");
     DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
-    DEBUG_ASSERT(delta_num == ec::ec_p, "Delta number should be equal to ec::ec_p");
+    DEBUG_ASSERT(parity_num == ec::ec_p, "Delta number should be equal to ec::ec_p");
     // RPC struct
-    MNCalcTask task{};
+    MNTask mn_task{};
+    mn_task.task_type = MNTaskType::Calc;
+    auto &task = mn_task.calc_task;
     task.type = MNCalcTaskType::CalcDelta;
     int node_id = valid_slab->get_node_id();
     int slab_size = valid_slab->get_num_pages() * mm::page_size_;
@@ -127,22 +136,27 @@ CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab,
     };
     // alloc remote delta buffer
     CalcDeltaContext rmc_context;
-    DeltaBufferOnDataNode delta_buffer[delta_num];
-    DeltaBufferOnParityNode parity_buffer[delta_num];
-    for (int i = 0; i < delta_num; i++) {
-        delta_buffer[i].addr = 0;
-        parity_buffer[i].addr = 0;
-        // TODO: Allocate Buffer
+    DeltaBufferOnDataNode delta_buffer[parity_num];
+    DeltaBufferOnParityNode parity_buffer[parity_num];
+    for (int i = 0; i < parity_num; i++) {
+        delta_buffer[i].node_id = node_id;
+        parity_buffer[i].node_id = i + ec::ec_k;
+        delta_buffer[i].addr = (uint64_t)remote_buffer[node_id][i]->get_start_addr();
+        DEBUG_ASSERT(delta_buffer[i].addr, "Delta Buffer not nullptr");
+        delta_buffer[i].lkey = remote_buffer[node_id][i]->lkey;
+        parity_buffer[i].addr = (uint64_t)remote_buffer[i + ec::ec_k][i]->get_start_addr();
+        parity_buffer[i].rkey = remote_buffer[i + ec::ec_k][i]->rkey;
+        DEBUG_ASSERT(parity_buffer[i].addr, "Parity Buffer not nullptr");
         rmc_context.remote_delta_buffer[i] = delta_buffer[i];
         rmc_context.remote_parity_buffer[i] = parity_buffer[i];
+        task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_data_node[i] = delta_buffer[i];
+        task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i] = parity_buffer[i];
     }
 
     // Send RPC request to remote node
-    // Add a recv request
     auto rc = net::tl_net_res->rcs[node_id];
     auto qp = rc->get_qp();
-    // Send the task to remote node
-    memcpy(rc->get_send_buf(), &task, sizeof(task));
+    memcpy(rc->get_send_buf(), &mn_task, sizeof(mn_task));
     ibv_sge send_sge;
     ibv_send_wr send_wr, *bad_send_wr = nullptr;
 
@@ -348,14 +362,17 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
         return 0; // Return 0 if failed to lock
     }
     // Batch remove all empty stripes in the current size class
+    uint64_t amount_ = 0;
     std::vector<ec::SlabStripe *> empty_stripes;
     ec::slab_stripe_lists_->batch_remove_empty_stripes(size_class, empty_stripes);
     for (auto stripe : empty_stripes) {
         DEBUG_ASSERT(stripe != nullptr, "Stripe should not be null");
         release_stripe_directly(stripe);
+        amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
     }
 
-    while (true) {
+    // Use a limit for compact to aviod GC one size class forever
+    while (remote_memory_compaction_stop == 0) {
         // Step 1: Get compactable stripes
         ec::SlabStripe *stripes[2] = {nullptr, nullptr};
         auto find_res = ec::slab_stripe_lists_->find_two_meshable_stripes(size_class, &stripes[0], &stripes[1]);
@@ -368,6 +385,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
                 if (stripe != nullptr) {
                     // Release the stripe directly
                     release_stripe_directly(stripe);
+                    amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                 }
             }
             DEBUG_ASSERT(buffer_num == max_buffer_slabs_, "Buffer slabs should be full after compaction");
@@ -394,74 +412,95 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
         int delta_num = 0;
         Slab *valid_slabs[ec::ec_m];
         Slab *hole_slabs[ec::ec_m];
-        Slab *delta_buffer[ec::ec_k]; // Buffer slabs for delta data
-        int delta_idx[ec::ec_k]; // Buffer slabs for delta data
-        for (int i = 0; i < ec::ec_k; i++) {
-            delta_buffer[i] = nullptr;
-        }
-        for (int i = 0; i < ec::ec_k; i++) {
-            auto main_slab = stripes[main_stripe]->get_slab(i);
-            auto other_slab = stripes[1 - main_stripe]->get_slab(i);
-            DEBUG_ASSERT(main_slab != nullptr && other_slab != nullptr, "Main slab and other slab should not be null");
-            if (holes[main_stripe] & (1 << i)) {
-                valid_slabs[i] = main_slab; // This slab is not hole in main stripe, use it directly
-                hole_slabs[i] = other_slab;
-            } else {
-                hole_slabs[i] = main_slab;
-                valid_slabs[i] = other_slab;
-                // Calculate delta data between main slab and other slab
-                DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
-                delta_buffer[delta_num] = buffer_slabs.front(); // Get a buffer slab for delta data
-                delta_idx[delta_num] = i; // Store the index of the delta slab
-                buffer_slabs.pop();
-                buffer_num--;
-                calc_delta_local(other_slab, main_slab, delta_buffer[delta_num]->get_start_addr());
-                delta_num++;
-            }
-        }
-        DEBUG_ASSERT(delta_num <= ec::ec_k / 2, "Delta number should be less than ec::ec_k / 2");
-        for (int i = 0; i < ec::ec_p; i++) {
-            valid_slabs[i + ec::ec_k] = stripes[main_stripe]->get_slab(i + ec::ec_k);
-            hole_slabs[i + ec::ec_k] = stripes[1 - main_stripe]->get_slab(i + ec::ec_k);
-        }
-
-        // Step 3: Calculate new parity and update parity slabs
-        // Read two parity slabs to local
-        Slab *parity_slabs[ec::ec_p];
-        Slab *parity_local_buffer[ec::ec_p];
-        for (int i = 0; i < ec::ec_p; i++) {
-            parity_slabs[i] = valid_slabs[i + ec::ec_k]; // Use valid slabs as parity slabs
-            DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
-            parity_local_buffer[i] = buffer_slabs.front(); // Get a buffer slab for parity data
-            buffer_slabs.pop();
-            buffer_num--;
-        }
-        rma_parity(parity_slabs, parity_local_buffer, ec::ec_p, 0); // Read parity slabs to local buffer
-        int block_size = valid_slabs[0]->get_num_pages() * mm::page_size_;
-        unsigned char *tmp = static_cast<unsigned char *>(malloc(block_size));
-        for (int i = 0; i < delta_num; i++) {
-            // For every delta, update parity slabs
-            unsigned char coef = ec::encode_matrix[i * ec::ec_k + delta_idx[i]];
-            unsigned char *tbl_ij = ec::g_tbls + (i * ec::ec_k + delta_idx[i]) * 32;
-            // tmp = coef * delta
-            gf_vect_mul(block_size, tbl_ij, delta_buffer[i]->get_start_addr(), tmp);
-            // Parity = parity ^ tmp
-            for (int j = 0; j < ec::ec_p; j++) {
-                unsigned char *parity_data = static_cast<unsigned char *>(parity_local_buffer[j]->get_start_addr());
-                for (int k = 0; k < block_size; k++) {
-                    parity_data[k] ^= tmp[k];
+        if (rpc_compact) {
+            for (int i = 0; i < ec::ec_k; i++) {
+                auto main_slab = stripes[main_stripe]->get_slab(i);
+                auto other_slab = stripes[1 - main_stripe]->get_slab(i);
+                DEBUG_ASSERT(main_slab != nullptr && other_slab != nullptr, "Main slab and other slab should not be null");
+                if (holes[main_stripe] & (1 << i)) {
+                    valid_slabs[i] = main_slab; // This slab is not hole in main stripe, use it directly
+                    hole_slabs[i] = other_slab;
+                } else {
+                    hole_slabs[i] = main_slab;
+                    valid_slabs[i] = other_slab;
+                    calc_delta_remote_rpc(valid_slabs[i], hole_slabs[i], ec::ec_p);
+                    delta_num++;
                 }
             }
-            buffer_slabs.push(delta_buffer[i]); // Push the delta buffer slab back to the queue
-            buffer_num++;
-        }
-        free(tmp);
-        // Write the updated parity data back to remote slabs
-        rma_parity(parity_slabs, parity_local_buffer, ec::ec_p, 1); // Write parity slabs back to remote
-        // Push the buffer slabs back to the queue
-        for (int i = 0; i < ec::ec_p; i++) {
-            buffer_slabs.push(parity_local_buffer[i]);
-            buffer_num++;
+            for (int i = 0; i < ec::ec_p; i++) {
+                valid_slabs[i + ec::ec_k] = stripes[main_stripe]->get_slab(i + ec::ec_k);
+                hole_slabs[i + ec::ec_k] = stripes[1 - main_stripe]->get_slab(i + ec::ec_k);
+            }
+        } else {
+            Slab *delta_buffer[ec::ec_k]; // Buffer slabs for delta data
+            int delta_idx[ec::ec_k]; // Buffer slabs for delta data
+            for (int i = 0; i < ec::ec_k; i++) {
+                delta_buffer[i] = nullptr;
+            }
+            for (int i = 0; i < ec::ec_k; i++) {
+                auto main_slab = stripes[main_stripe]->get_slab(i);
+                auto other_slab = stripes[1 - main_stripe]->get_slab(i);
+                DEBUG_ASSERT(main_slab != nullptr && other_slab != nullptr, "Main slab and other slab should not be null");
+                if (holes[main_stripe] & (1 << i)) {
+                    valid_slabs[i] = main_slab; // This slab is not hole in main stripe, use it directly
+                    hole_slabs[i] = other_slab;
+                } else {
+                    hole_slabs[i] = main_slab;
+                    valid_slabs[i] = other_slab;
+                    // Calculate delta data between main slab and other slab
+                    DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
+                    delta_buffer[delta_num] = buffer_slabs.front(); // Get a buffer slab for delta data
+                    delta_idx[delta_num] = i; // Store the index of the delta slab
+                    buffer_slabs.pop();
+                    buffer_num--;
+                    calc_delta_local(other_slab, main_slab, delta_buffer[delta_num]->get_start_addr());
+                    delta_num++;
+                }
+            }
+            DEBUG_ASSERT(delta_num <= ec::ec_k / 2, "Delta number should be less than ec::ec_k / 2");
+            for (int i = 0; i < ec::ec_p; i++) {
+                valid_slabs[i + ec::ec_k] = stripes[main_stripe]->get_slab(i + ec::ec_k);
+                hole_slabs[i + ec::ec_k] = stripes[1 - main_stripe]->get_slab(i + ec::ec_k);
+            }
+
+            // Step 3: Calculate new parity and update parity slabs
+            // Read two parity slabs to local
+            Slab *parity_slabs[ec::ec_p];
+            Slab *parity_local_buffer[ec::ec_p];
+            for (int i = 0; i < ec::ec_p; i++) {
+                parity_slabs[i] = valid_slabs[i + ec::ec_k]; // Use valid slabs as parity slabs
+                DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
+                parity_local_buffer[i] = buffer_slabs.front(); // Get a buffer slab for parity data
+                buffer_slabs.pop();
+                buffer_num--;
+            }
+            rma_parity(parity_slabs, parity_local_buffer, ec::ec_p, 0); // Read parity slabs to local buffer
+            int block_size = valid_slabs[0]->get_num_pages() * mm::page_size_;
+            unsigned char *tmp = static_cast<unsigned char *>(malloc(block_size));
+            for (int i = 0; i < delta_num; i++) {
+                // For every delta, update parity slabs
+                unsigned char coef = ec::encode_matrix[i * ec::ec_k + delta_idx[i]];
+                unsigned char *tbl_ij = ec::g_tbls + (i * ec::ec_k + delta_idx[i]) * 32;
+                // tmp = coef * delta
+                gf_vect_mul(block_size, tbl_ij, delta_buffer[i]->get_start_addr(), tmp);
+                // Parity = parity ^ tmp
+                for (int j = 0; j < ec::ec_p; j++) {
+                    unsigned char *parity_data = static_cast<unsigned char *>(parity_local_buffer[j]->get_start_addr());
+                    for (int k = 0; k < block_size; k++) {
+                        parity_data[k] ^= tmp[k];
+                    }
+                }
+                buffer_slabs.push(delta_buffer[i]); // Push the delta buffer slab back to the queue
+                buffer_num++;
+            }
+            free(tmp);
+            // Write the updated parity data back to remote slabs
+            rma_parity(parity_slabs, parity_local_buffer, ec::ec_p, 1); // Write parity slabs back to remote
+            // Push the buffer slabs back to the queue
+            for (int i = 0; i < ec::ec_p; i++) {
+                buffer_slabs.push(parity_local_buffer[i]);
+                buffer_num++;
+            }
         }
 
         // Step 4: Update metadata in slab and stripe
@@ -477,7 +516,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
                     common::error("Valid slab %d is empty, but it is a parity slab", i);
                     DEBUG_PANIC("Valid slab should not be empty, but it is a parity slab");
                 }
-                common::info("Valid slab %d is empty, corner case", i);
+                // common::info("Valid slab %d is empty, corner case", i);
                 new_stripe->set_stripe_holes(i);
             }
         }
@@ -488,6 +527,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
             // Release the old slab
             remote_memory_compaction_amount += hole_slabs[i]->get_num_pages() * mm::page_size_;
             remote_pageheaps_[hole_slabs[i]->get_node_id()]->release_slab(hole_slabs[i]);
+            amount_ += size_map.class_to_pages(size_class) * mm::page_size_;
         }
 
         for (auto stripe : stripes) {
@@ -496,6 +536,10 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
         }
         DEBUG_ASSERT(buffer_num == max_buffer_slabs_, "Buffer slabs should be full after compaction");
         DEBUG_ASSERT(buffer_slabs.size() == max_buffer_slabs_, "Buffer slabs should be full after compaction");
+        if (amount_ > 512 * MiB) {
+            common::info("Remote memory compaction amount: %lu bytes, size class %d", amount_, size_class);
+            break;
+        }
     }
     DEBUG_ASSERT(buffer_num == max_buffer_slabs_, "Buffer slabs should be full after compaction");
     DEBUG_ASSERT(buffer_slabs.size() == max_buffer_slabs_, "Buffer slabs should be full after compaction");

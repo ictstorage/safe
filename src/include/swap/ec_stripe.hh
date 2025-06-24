@@ -14,7 +14,6 @@
 #include <isa-l/igzip_lib.h>
 #include <memory>
 #include <pthread.h>
-#include <unordered_map>
 #include <vector>
 namespace ec {
 

@@ -1,5 +1,6 @@
 #include "mn/mn_runtime.hh"
 #include "common/debug_info.hh"
+#include "mn/mn_calc.hh"
 #include "net/net_resource.hh"
 #include "net/rc.hh"
 #include <cstdint>
@@ -59,7 +60,7 @@ MNReply register_mem(size_t len) {
     return reply;
 }
 
-void mn_rutime_destroy() {
+void mn_runtime_destroy() {
     for (auto mr : mrs) {
         ibv_dereg_mr(mr);
     }
@@ -88,9 +89,14 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
             reply.task_type = MNTaskType::Empty; // No reply, replied in new_connect
             break;
         }
+        case MNTaskType::Calc: {
+            auto calc_task = task.calc_task;
+            execute_mn_calc_task(calc_task);
+            break;
+        }
         case MNTaskType::Exit:
             common::info("Exit");
-            mn_rutime_destroy();
+            mn_runtime_destroy();
             exit(0);
             break;
         default:
@@ -108,7 +114,7 @@ void mns_connect(int local_node_id, const std::vector<std::string> &node_ips) {
         if (i == local_node_id) {
             // Current node will be the client
             // Connect all server with node_id larger than local_node_id
-            usleep(10000); // Sleep for a while to ensure all nodes are ready
+            usleep(200000); // Sleep for a while to ensure all nodes are ready
             for (int j = local_node_id + 1; j < node_num; j++) {
                 server_ip = node_ips[j];
                 net::ReliableConnection *new_rc = new net::ReliableConnection(net::g_net_res->send_wr_depth,
@@ -143,6 +149,7 @@ int main(int argc, char *argv[]) {
         return -1;
     }
     net::tl_net_res = new net::ThreadLocalNetResource();
+    mn_calc_init();
 
     // Connect MNs with each other
     mns_connect(net::mn_net_res.get_local_mn_id(), net::mn_net_res.get_nodes_ip());
@@ -152,6 +159,7 @@ int main(int argc, char *argv[]) {
         net::g_net_res->recv_wr_depth, net::g_net_res->sge_num,
         net::g_net_res->sge_num, net::g_net_res->get_pd(),
         net::tl_net_res->send_cq, net::tl_net_res->recv_cq, "");
+    common::debug("First ReliableConnection created");
 
     // Add a recv request
     send_recv(&first_rc);
