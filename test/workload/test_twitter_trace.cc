@@ -41,7 +41,7 @@ volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 
 #define IF_RECORD_LATECY 0
-#define PAUSE_BY_TIMEOUT 0
+#define PAUSE_BY_TIMEOUT 1
 
 // IF_RECORD_LATENCY and PAUSE_BY_TIMEOUT only one can be enabled at the same time
 static_assert(IF_RECORD_LATECY != 1 || PAUSE_BY_TIMEOUT == 0,
@@ -340,7 +340,7 @@ void test_func(int tid, int threads_num) {
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_register();
     if (tid == 0) {
-        start_time = std::chrono::system_clock::now();
+        // start_time = std::chrono::system_clock::now();
     }
     pthread_barrier_wait(&barrier);
 
@@ -478,19 +478,23 @@ int main(int argc, char **argv) {
             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(cur - start_time);
             // Calculate the dereference bandwidth
             auto throughput = (((double)dereference_count * 1000) / duration.count()) / 1000;
+            common::info ("Duration: %ld ms", duration.count());
             common::info("Dereference throughput: %f kops", throughput);
             mm::l_pageheap->print_breakdown();
-            if (duration.count() > 30 * 1000) { // 2 minutes
+            if (duration.count() > 60 * 1000) { // 2 minutes
                 final_throughput = throughput;
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
                 #if PAUSE_BY_TIMEOUT
                     common::info("PAUSE");
+                    mm::RemoteMemoryCompaction::terminate();
+                    usleep(1000);
                     mm::statistics_remote_usage_lists();
                     while (true);
                 #endif
                 exit_flag = 1;
+                break;
             }
             if (duration.count() > 600 * 1000) {
                 break;

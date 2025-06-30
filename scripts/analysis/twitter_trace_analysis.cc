@@ -166,7 +166,7 @@ int main(int argc, char *argv[])
         }
 
         // only process the first 100 million lines
-        if (count >= 100000000) {
+        if (count >= 1000000000) {
             break;
         }
     }

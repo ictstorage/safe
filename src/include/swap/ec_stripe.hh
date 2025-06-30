@@ -132,7 +132,6 @@ extern unsigned int decode_index[KMAX];
 extern unsigned char *invert_matrix, *g_tbls, *g_de_tbls;
 
 void ec_init(int failure_node = -1);
-void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount);
 
 using stripe_id_t = uint64_t;
 
@@ -305,6 +304,8 @@ public:
     virtual void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes) = 0;
     virtual bool lock_current_size_class(int size_class) = 0;
     virtual void unlock_current_size_class(int size_class) = 0;
+    virtual void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount,
+        uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount) = 0;
 };
 
 extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_;
@@ -358,6 +359,8 @@ public:
     void unlock_current_size_class(int size_class) {
         // No-op for this trivial implementation
     }
+
+    void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount);
 private:
     std::vector<SlabStripeList> sc_lists_;
     int num_size_classes_;

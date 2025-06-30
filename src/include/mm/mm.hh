@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <pthread.h>
+#include <sys/types.h>
 #include <vector>
 
 #define BREAKDOWN_EXP 0
@@ -81,31 +82,49 @@ inline void report_memory_statistics() {
 }
 
 static inline void statistics_remote_usage_lists() {
+    common::info("==================================================================");
+    common::info("==================================================================");
     uint64_t total_data_amount = 0;
+    uint64_t total_parity_amount = 0;
     uint64_t total_holes_amount = 0;
     uint64_t total_frag_amount = 0;
+    uint64_t total_unreleased_amount = 0;
 
     for (int i = 0; i < size_map.get_size_class_num(); i++) {
         uint64_t data_amount_ = 0;
         uint64_t holes_amount_ = 0;
         uint64_t frag_amount_ = 0;
-        ec::statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_);
-        if (data_amount_ == 0 && holes_amount_ == 0 && frag_amount_ == 0) {
+        uint64_t unreleased_amount_ = 0;
+        uint64_t parity_amount_ = 0;
+        ec::slab_stripe_lists_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
+        if (data_amount_ == 0 && holes_amount_ == 0 && frag_amount_ == 0 && unreleased_amount_ == 0) {
             continue; // Skip empty size classes
         }
-        common::info("Object size: %lu, Slab size: %lu, Data ratio: %f, Holes ratio: %f, Frag ratio: %f",
+        common::info("Object size: %lu, Slab size: %lu, Data ratio: %f, Parity ratio: %f, Holes ratio: %f, Frag ratio: %f, Unreleased ratio: %f",
                     size_map.class_to_size(i), size_map.class_to_pages(i) * page_size_,
-                    (double)data_amount_ / (data_amount_ + holes_amount_ + frag_amount_),
-                    (double)holes_amount_ / (data_amount_ + holes_amount_ + frag_amount_),
-                    (double)frag_amount_ / (data_amount_ + holes_amount_ + frag_amount_));
+                    (double)data_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+                    (double)parity_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+                    (double)holes_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+                    (double)frag_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+                    (double)unreleased_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_));
+        common::info("Data Amount: %lu, Holes Amount: %lu, Frag Amount: %lu, Unreleased Amount: %lu, Parity Amount: %lu",
+                    data_amount_, holes_amount_, frag_amount_, unreleased_amount_, parity_amount_);
         total_data_amount += data_amount_;
+        total_parity_amount += parity_amount_;
         total_holes_amount += holes_amount_;
         total_frag_amount += frag_amount_;
+        total_unreleased_amount += unreleased_amount_;
     }
-    common::info("Total Data Ratio: %f, Total Holes Ratio: %f, Total Frag Ratio: %f",
-                (double)total_data_amount / (total_data_amount + total_holes_amount + total_frag_amount),
-                (double)total_holes_amount / (total_data_amount + total_holes_amount + total_frag_amount),
-                (double)total_frag_amount / (total_data_amount + total_holes_amount + total_frag_amount));
+    common::info("Total Data Amount: %lu, Total Holes Amount: %lu, Total Frag Amount: %lu, Total Unreleased Amount: %lu, Total Parity Amount: %lu",
+                total_data_amount, total_holes_amount, total_frag_amount, total_unreleased_amount, total_parity_amount);
+    // Ratio of total data, holes, frag, unreleased and parity
+    common::info("Total Data Ratio: %f, Total Parity Ratio: %f, Total Holes Ratio: %f, Total Frag Ratio: %f, Total Unreleased Ratio: %f",
+                (double)total_data_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
+                (double)total_parity_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
+                (double)total_holes_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
+                (double)total_frag_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
+                (double)total_unreleased_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount));
+    common::info("==================================================================");
 }
 
 } // namespace mm

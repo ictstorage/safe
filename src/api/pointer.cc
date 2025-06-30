@@ -1511,7 +1511,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
 }
 
 void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
-    uint32_t local_dereference_timeout = 1000000;
+    uint32_t local_dereference_timeout = 3000000;
     uint32_t remote_dereference_timeout = 10000000;
     uint32_t max_snapshot_size_class = mm::size_map.get_size_class(1 * KiB) - 1;
     // start time us
