@@ -1,6 +1,7 @@
 #include "mn/mn_calc.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
+#include "mn/mn_runtime.hh"
 #include "net/net_resource.hh"
 #include "swap/ec_stripe.hh"
 #include "isa-l/gf_vect_mul.h"
@@ -21,6 +22,8 @@ void execute_mn_calc_task(const MNCalcTask &task) {
             // Calculate the delta for remote memory compaction
             auto node_id = task.remote_compact_info.compact_info.data_node_calc_delta_info.node_id;
             auto block_size = task.remote_compact_info.compact_info.data_node_calc_delta_info.slab_size;
+            auto hole_id = task.remote_compact_info.compact_info.data_node_calc_delta_info.hole_id;
+            auto hole_num = task.remote_compact_info.compact_info.data_node_calc_delta_info.hole_num;
             DEBUG_ASSERT(node_id == net::mn_net_res.get_local_mn_id(),  "Node ID should be local MN ID");
             auto valid_slab_addr = task.remote_compact_info.compact_info.data_node_calc_delta_info.valid_slab_addr;
             auto hole_slab_addr = task.remote_compact_info.compact_info.data_node_calc_delta_info.hole_slab_addr;
@@ -52,6 +55,8 @@ void execute_mn_calc_task(const MNCalcTask &task) {
                 uint64_t remote_buffer = task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i].addr;
                 uint64_t lkey = task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_data_node[i].lkey;
                 uint64_t rkey = task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i].rkey;
+                uint64_t parity_slab_addr = task.remote_compact_info.compact_info.data_node_calc_delta_info.parity_slab_addr_on_parity_node[i];
+                int block_size = task.remote_compact_info.compact_info.data_node_calc_delta_info.slab_size;
                 int parity_node_id = task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i].node_id;
                 auto qp = rc->get_qp();
                 ibv_sge sge;
@@ -73,15 +78,50 @@ void execute_mn_calc_task(const MNCalcTask &task) {
                     common::error("Failed to post send request to parity node %d", parity_node_id);
                     DEBUG_PANIC("Failed to post send request to parity node");
                 }
+                // Send DeltaSended task to parity nodes
+                MNTask s_task{};
+                s_task.task_type = MNTaskType::Calc;
+                s_task.calc_task.type = MNCalcTaskType::DeltaSended;
+                s_task.calc_task.remote_compact_info.compact_info.parity_node_old_parity_info = {
+                    .node_id = parity_node_id,
+                    .slab_size = block_size,
+                    .parity_slab_addr = parity_slab_addr,
+                    .hole_id = hole_id,
+                    .hole_num = hole_num,
+                };
+                s_task.calc_task.remote_compact_info.compact_info.parity_node_old_parity_info.delta_buffer_on_parity_node = {
+                    .node_id = parity_node_id,
+                    .addr = remote_buffer,
+                    .rkey = rkey,
+                };
+                memcpy(rc->get_send_buf(), &s_task, sizeof(s_task));
+                ibv_sge send_sge;
+                ibv_send_wr send_wr, *bad_send_wr = nullptr;
+
+                memset(&send_sge, 0, sizeof(send_sge));
+                memset(&send_wr, 0, sizeof(send_wr));
+
+                send_sge.addr = (uintptr_t)rc->get_send_buf();
+                send_sge.length = sizeof(s_task);
+                send_sge.lkey = rc->get_send_mr()->lkey;
+
+                send_wr.sg_list = &send_sge;
+                send_wr.num_sge = 1;
+                send_wr.opcode = IBV_WR_SEND;
+                send_wr.send_flags = IBV_SEND_SIGNALED;
+                if (ibv_post_send(qp, &send_wr, &bad_send_wr)) {
+                    common::error("Failed to post send request");
+                    exit(1);
+                }
             }
 
             // Poll send completion ec::ec_p times
-            ibv_wc wcs[ec::ec_p];
+            ibv_wc wcs[ec::ec_p * 2];
             int poll_result;
             int complete_num = 0;
-            while (complete_num < ec::ec_p) {
+            while (complete_num < ec::ec_p * 2) {
                 memset(&wcs, 0, sizeof(wcs));
-                poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_p, wcs);
+                poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_p * 2, wcs);
                 if (poll_result < 0) {
                     common::error("Failed to poll send cq");
                     DEBUG_PANIC("Failed to poll send cq");
@@ -92,6 +132,18 @@ void execute_mn_calc_task(const MNCalcTask &task) {
         }
         case MNCalcTaskType::DeltaSended: {
             // Handle the case where delta is sent to parity nodes
+            auto hole_id = task.remote_compact_info.compact_info.parity_node_old_parity_info.hole_id;
+            // Do Update Parity
+            auto parity_addr = task.remote_compact_info.compact_info.parity_node_old_parity_info.parity_slab_addr;
+            auto delta_buffer_addr = task.remote_compact_info.compact_info.parity_node_old_parity_info.delta_buffer_on_parity_node.addr;
+            auto block_size = task.remote_compact_info.compact_info.parity_node_old_parity_info.slab_size;
+            // common::info("DeltaSended task received, hole_id: %d, parity_addr: %p, delta_buffer_addr: %p, block_size: %d",
+            //                 hole_id, (void *)parity_addr, (void *)delta_buffer_addr, block_size);
+                DEBUG_ASSERT(parity_addr != 0 && delta_buffer_addr != 0, "Parity address and delta buffer address should not be zero");
+            // Do XOR
+            for (int i = 0; i < block_size; i++) {
+                *(char *)(delta_buffer_addr + i) ^= *(char *)(delta_buffer_addr + i);
+            }
             break;
         }
         case MNCalcTaskType::EmptyCalc:

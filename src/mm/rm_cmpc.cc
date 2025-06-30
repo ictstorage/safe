@@ -116,7 +116,7 @@ void post_recv_from_parity(int *parity_nodes_id) {
 
 }
 
-CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, int parity_num) {
+CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, Slab **parity_slabs, int parity_num, int hole_id, int hole_num) {
     DEBUG_ASSERT(valid_slab != nullptr && hole_slab != nullptr, "Valid slab and hole slab should not be null");
     DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
     DEBUG_ASSERT(parity_num == ec::ec_p, "Delta number should be equal to ec::ec_p");
@@ -131,6 +131,9 @@ CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab,
     task.remote_compact_info.compact_info.data_node_calc_delta_info = {
         .node_id = node_id,
         .slab_size = slab_size,
+        .hole_id = hole_id,
+        .hole_num = hole_num,
+        // Addresses of valid slab and hole slab
         .valid_slab_addr = (uint64_t)valid_slab->get_start_addr(),
         .hole_slab_addr = (uint64_t)hole_slab->get_start_addr(),
     };
@@ -151,6 +154,7 @@ CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab,
         rmc_context.remote_parity_buffer[i] = parity_buffer[i];
         task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_data_node[i] = delta_buffer[i];
         task.remote_compact_info.compact_info.data_node_calc_delta_info.delta_buffer_on_parity_node[i] = parity_buffer[i];
+        task.remote_compact_info.compact_info.data_node_calc_delta_info.parity_slab_addr_on_parity_node[i] = (uint64_t)parity_slabs[i]->get_start_addr();
     }
 
     // Send RPC request to remote node
@@ -413,6 +417,18 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
         Slab *valid_slabs[ec::ec_m];
         Slab *hole_slabs[ec::ec_m];
         if (rpc_compact) {
+            int hole_id = 0;
+            int hole_num = 0;
+            for (int i = 0; i < ec::ec_k; i++) {
+                if (!(holes[main_stripe] & (1 << i))) {
+                    hole_num ++;
+                }
+            }
+            Slab *parity_slabs[ec::ec_p];
+            for (int i = 0; i < ec::ec_p; i++) {
+                parity_slabs[i] = stripes[main_stripe]->get_slab(i + ec::ec_k);
+                DEBUG_ASSERT(parity_slabs[i] != nullptr, "Parity slab should not be null");
+            }
             for (int i = 0; i < ec::ec_k; i++) {
                 auto main_slab = stripes[main_stripe]->get_slab(i);
                 auto other_slab = stripes[1 - main_stripe]->get_slab(i);
@@ -423,7 +439,8 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
                 } else {
                     hole_slabs[i] = main_slab;
                     valid_slabs[i] = other_slab;
-                    calc_delta_remote_rpc(valid_slabs[i], hole_slabs[i], ec::ec_p);
+                    calc_delta_remote_rpc(valid_slabs[i], hole_slabs[i], parity_slabs, ec::ec_p, hole_id, hole_num);
+                    hole_id ++;
                     delta_num++;
                 }
             }

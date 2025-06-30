@@ -163,6 +163,14 @@ int main(int argc, char *argv[]) {
 
     // Add a recv request
     send_recv(&first_rc);
+    auto node_id = net::mn_net_res.get_local_mn_id();
+    auto node_num = net::mn_net_res.get_nodes_ip().size();
+    for (int i = 0; i < node_num; i ++) {
+        if (i == node_id) {
+            continue; // Skip self
+        }
+        send_recv(net::mn_net_res.get_connection(i));
+    }
 
     while (true) {
         // Poll for completion

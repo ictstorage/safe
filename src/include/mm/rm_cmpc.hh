@@ -30,14 +30,14 @@ private:
     // Returns the amount of holes compacted
     uint64_t remote_memory_compact(int size_class);
     void compact_two_stripes(int size_class);
-    CalcDeltaContext calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, int delta_num);
+    CalcDeltaContext calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, Slab **parity_slabs, int parity_num, int hole_id, int hole_num);
     void release_stripe_directly(ec::SlabStripe *stripe);
     void calc_delta_local(Slab *valid_slab, Slab *hole_slab, void *delata_buffer);
     std::vector<PageHeap *> remote_pageheaps_;
     // Local buffer for XOR calculation and Parity  calculation
     std::queue<Slab *> buffer_slabs;
     int max_buffer_slabs_ = 5; // Maximum number of 256KiB slabs in the buffer
-    bool rpc_compact = true;
+    bool rpc_compact = false;
     Slab *remote_buffer[ec::ec_m][ec::ec_p];
 };
 
@@ -59,16 +59,21 @@ struct RemoteCompactInfo {
         struct {
             int node_id; // Node ID of the node to compact
             int slab_size;
+            int hole_id;
+            int hole_num;
             uint64_t valid_slab_addr;
             uint64_t hole_slab_addr;
+            uint64_t parity_slab_addr_on_parity_node[ec::ec_p];
             DeltaBufferOnDataNode delta_buffer_on_data_node[ec::ec_p]; // Delta buffer on data node
             DeltaBufferOnParityNode delta_buffer_on_parity_node[ec::ec_p]; // Delta buffer on parity node
         } data_node_calc_delta_info;
         struct {
             int node_id;
+            int slab_size;
             uint64_t parity_slab_addr;
+            int hole_id;
             int hole_num;
-            DeltaBufferOnParityNode delta_buffer_on_parity_node[ec::ec_k]; // At most k holes
+            DeltaBufferOnParityNode delta_buffer_on_parity_node; // At most k holes
         } parity_node_old_parity_info;
     } compact_info;
 }__attribute__((packed));
