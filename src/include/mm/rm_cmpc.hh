@@ -33,11 +33,15 @@ private:
     CalcDeltaContext calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, Slab **parity_slabs, int parity_num, int hole_id, int hole_num);
     void release_stripe_directly(ec::SlabStripe *stripe);
     void calc_delta_local(Slab *valid_slab, Slab *hole_slab, void *delata_buffer);
+    // void slab_defrag_baseline(int size_class, int slab_num, std::unique_ptr<std::vector<Slab *>> &slabs);
+    void merge_two_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2);
+    void remote_memory_compact_and_defrag(int size_class);
     std::vector<PageHeap *> remote_pageheaps_;
     // Local buffer for XOR calculation and Parity  calculation
     std::queue<Slab *> buffer_slabs;
-    int max_buffer_slabs_ = 5; // Maximum number of 256KiB slabs in the buffer
+    int max_buffer_slabs_ = 10; // Maximum number of 256KiB slabs in the buffer
     bool rpc_compact = false;
+    bool defrag = false;
     Slab *remote_buffer[ec::ec_m][ec::ec_p];
 };
 
