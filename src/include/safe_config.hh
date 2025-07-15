@@ -64,6 +64,7 @@ public:
     // Remote Memory Compaction
     //===================================================================
     bool remote_memory_compaction = false;
+    bool remote_memory_defrag = false;
     int remote_compaction_threads_num = 2;
     //====================================================================
 

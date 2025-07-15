@@ -7,7 +7,6 @@
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
 #include "mm/pageheap.hh"
-#include "mm/remote_slab_list.hh"
 #include "mm/sizemap.hh"
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
@@ -41,6 +40,11 @@ void safe_init(int argc, char **argv) {
 
     mm::global_slab_cache.set_min_evicting_size_class(config->min_evicting_size);
     granularity_ = config->granularity;
+    if (config->remote_memory_defrag) {
+        safe::set_hole_on_swapping = false;
+    } else {
+        safe::set_hole_on_swapping = true;
+    }
     set_degraded_read_mode(config->degraded_mode, config->failure_node_id);
 
     if (config->degraded_mode) {
@@ -72,7 +76,6 @@ void safe_init(int argc, char **argv) {
         }
         for (int i = 0; i < remote_nodes_num; i++) {
             mm::r_pageheaps.push_back(new mm::PageHeap(r_capacity_per_node, config->max_small_slab_pages, config->least_register_mem_size / mm::page_size_, false, i));
-            mm::r_slabs_lists.push_back(new mm::RemoteSlabLists(i));
         }
     }
 
@@ -100,7 +103,7 @@ void safe_init(int argc, char **argv) {
     if (config->remote_memory_compaction) {
         common::info("Remote memory compaction enabled, threads num: %d", config->remote_compaction_threads_num);
         for (int i = 0; i < config->remote_compaction_threads_num; i++) {
-            rm_compact_threads.push_back(std::thread(mm::RemoteMemoryCompaction::remote_memory_compaction_execute, mm::r_pageheaps.data()));
+            rm_compact_threads.push_back(std::thread(mm::RemoteMemoryCompaction::remote_memory_compaction_execute, mm::r_pageheaps.data(), config->remote_memory_defrag));
         }
     }
 }

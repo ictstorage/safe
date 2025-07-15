@@ -142,7 +142,12 @@ constexpr uint8_t stripe_holes_mask = (1 << ec_k) - 1;
 class SlabStripe {
 public:
     SlabStripe(int slab_num, mm::Slab **slabs);
-    ~SlabStripe() {}
+    ~SlabStripe() {
+        // Set all 0
+        stripe_holes.store(0); // Initially, all holes are available
+        stripe_id = 0;
+        memset(slabs_, 0, sizeof(mm::Slab*) * ec_m);
+    }
     DISALLOW_COPY_AND_MOVE(SlabStripe);
 
     // Get stripe id
@@ -292,6 +297,15 @@ enum FIND_MESHABLE_STRIPE_RESULT {
     FIND_MESHABLE_STRIPE_FAILED = 301
 };
 
+struct FIND_MERGE_ABLE_STRIPE_RESULT_INFO {
+    FIND_MESHABLE_STRIPE_RESULT result;
+    SlabStripe *stripe1;
+    SlabStripe *stripe2;
+
+    FIND_MERGE_ABLE_STRIPE_RESULT_INFO(FIND_MESHABLE_STRIPE_RESULT res, SlabStripe *s1 = nullptr, SlabStripe *s2 = nullptr)
+        : result(res), stripe1(s1), stripe2(s2) {}
+};
+
 // Virtual class for SlabStripeLists
 class SlabStripeListsGeneric {
 public:
@@ -301,6 +315,7 @@ public:
 
     virtual void add_new_stripe(int size_class, SlabStripe *stripe) = 0;
     virtual FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2) = 0;
+    virtual int batch_find_merge_able_stripes(int size_class, int max_batch_num, std::vector<FIND_MERGE_ABLE_STRIPE_RESULT_INFO> &stripes) = 0;
     virtual void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes) = 0;
     virtual bool lock_current_size_class(int size_class) = 0;
     virtual void unlock_current_size_class(int size_class) = 0;
@@ -311,7 +326,7 @@ public:
 extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_;
 
 // Trivial lock implementation for SlabStripeLists
-class SlabStripeListsLock : public SlabStripeListsGeneric {
+class SlabStripeListsLock : virtual public SlabStripeListsGeneric {
 public:
     SlabStripeListsLock(int num_size_classes) {
         if (num_size_classes <= 0) {
@@ -350,6 +365,7 @@ public:
     void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes);
 
     FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2);
+    int batch_find_merge_able_stripes(int size_class, int max_batch_num, std::vector<FIND_MERGE_ABLE_STRIPE_RESULT_INFO> &stripes);
 
     // Implement lock and unlock methods
     // Just do nothing for this trivial implementation
@@ -367,7 +383,7 @@ private:
     int max_try_times= 64; // From MESH paper
 };
 
-class SlabStripeListsLockFree : public SlabStripeListsGeneric {
+class SlabStripeListsLockFree : virtual public SlabStripeListsGeneric {
 public:
     SlabStripeListsLockFree(int num_size_classes);
     ~SlabStripeListsLockFree();

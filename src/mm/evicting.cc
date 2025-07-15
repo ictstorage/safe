@@ -6,6 +6,7 @@
 #include "mm/far_cache.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/page.hh"
+#include "mm/remote_slabs_list.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include "mm/mm.hh"
@@ -276,15 +277,14 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
     // Update remote slab status
     for (int i = 0; i < ec::ec_k; i++) {
         auto remote_slab = remote_slabs[i];
-        remote_slab->set_stat(SlabStatus::REMOTE);
-        r_slabs_lists[remote_slab->get_node_id()]->insert_slab(remote_slab);
+        remote_slab->set_stat(SlabStatus::REMOTE, remote_slab_id[i]);
+        // mm::remote_slabs_manager->insert_slab(remote_slab);
     }
 
     for (int i = ec::ec_k; i < ec::ec_m; i++) {
         auto remote_slab = remote_slabs[i];
         remote_slab->set_stat(SlabStatus::PARITY);
         // Parity slabs are not inserted to remote slab lists
-        // r_slabs_lists[remote_slab->get_node_id()]->insert_slab(remote_slab);
     }
     ec::slab_stripe_lists_->add_new_stripe(size_class, stp_);
 }
@@ -706,6 +706,8 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
             auto rp = rp_from_objmeta;
             auto addr_from_pointer = rp->load_pointer() & safe::RemotablePointer::address_mask;
             if (addr_from_pointer != (uint64_t)obj_addr) {
+                common::error("RemotablePointer address is not the same, expected: %p, got: %p", obj_addr, (void*)addr_from_pointer);
+                common::error("Pointer Content: %lx", rp->load_pointer());
                 DEBUG_PANIC("RemotablePointer address is not the same");
             }
             rps[i * object_num + j] = rp;

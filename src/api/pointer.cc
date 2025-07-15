@@ -32,6 +32,7 @@ namespace safe {
 #define RELEASE_SLAB_ON_SWAPPING 0
 uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
+bool set_hole_on_swapping = true;
 
 // Used for debugging obj metadata
 #if (DEBUG_OBJ_METADATA)
@@ -870,6 +871,45 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
         exit(1);
     }
 
+    auto rma_read_content = *(uint64_t *)local_obj_addr;
+    auto remote_addr__ = (uint64_t)slab_remote->get_start_addr() + offset * mm::size_map.class_to_size(size_class_);
+    // if(slab_remote->test_slot(offset) == 0) {
+    //     common::error("Slab Status %d", slab_remote->get_stat());
+    //     common::error("Slab ID %lu", remote_slab_id);
+    //     common::error("Size class: %d", this->get_size_class());
+    // }
+    if (rma_read_content != (uint64_t)this) {
+        common::error("Failed to read object, content: %lx, this: %lx", rma_read_content, (uint64_t)this);
+        common::error("Size class: %d", this->get_size_class());
+        RemotablePointer *rp_read_from = reinterpret_cast<RemotablePointer*>(rma_read_content);
+        if (rp_read_from == nullptr) {
+            // Print Read Addr
+            common::error("Read 0 from %lx, Slab ID: %lu", remote_addr__, remote_slab_id);
+        }
+        auto slab_id_this = RemotablePointer::get_slab_id(this->load_pointer());
+        if (slab_id_this != remote_slab_id) {
+            common::error("Two slab id not match %lu, %lu", remote_slab_id, slab_id_this);
+        }
+        common::error("Read from %lx, Slab ID: %lu", remote_addr__, remote_slab_id);
+        auto read_pointer_content = rp_read_from->load_pointer();
+        common::error("Read: %p, this: %p", read_pointer_content, this->load_pointer());
+        auto slab_id_read = RemotablePointer::get_slab_id(read_pointer_content);
+        common::error("Read slab id: %lu, this slab id: %lu", slab_id_read, slab_id_this);
+        // Get slab from slabid_to_slab_map
+        auto slab_read = mm::find_slab(slab_id_read);
+        auto slab_this = mm::find_slab(slab_id_this);
+        if (slab_read == slab_this) {
+            common::error("Read slab and this slab are the same");
+        } else {
+            common::error("Read slab: %p, this slab: %p", slab_read, slab_this);
+            common::error("Remote slab: %p", slab_remote);
+            common::error("Read Slab -> slab_id: %p, this slab -> slab_id: %p", slab_read->get_slab_id(), slab_this->get_slab_id());
+            common::error("Read slab start addr: %p, this slab start addr: %p",
+                slab_read->get_start_addr(), slab_this->get_start_addr());
+        }
+        DEBUG_PANIC("Failed to read object");
+    }
+
     // ============================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
     auto cur2 = std::chrono::high_resolution_clock::now();
@@ -914,17 +954,20 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
     slab_remote->clear_slot(offset);
 
     // If slab empty, release remote slab
-    if (slab_remote->is_empty()) {
-        // auto __slab = mm::find_slab_and_remove(remote_slab_id);
-        // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
-        #if (RELEASE_SLAB_ON_SWAPPING)
-            // Release the slab to page heaps
-            mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
-        #else
-            // Set Stripe Hole
-            auto stripe = reinterpret_cast<ec::SlabStripe*>(slab_remote->get_stripe());
-            stripe->set_stripe_holes(slab_remote->get_node_id());
-        #endif
+    if (set_hole_on_swapping) {
+        if (slab_remote->is_empty()) {
+            // auto __slab = mm::find_slab_and_remove(remote_slab_id);
+            // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
+            #if (RELEASE_SLAB_ON_SWAPPING)
+                // Release the slab to page heaps
+                mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+            #else
+                // Set Stripe Hole
+                auto stripe = reinterpret_cast<ec::SlabStripe*>(slab_remote->get_stripe());
+                DEBUG_ASSERT(stripe, "Stripe should not be null");
+                stripe->set_stripe_holes(slab_remote->get_node_id());
+            #endif
+        }
     }
     // ===================== Breakdown ==========================
     #if (BREAKDOWN_EXP)
@@ -1571,6 +1614,16 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 }
                 #else
                 if (coding_method == mm::CodingMethod::CROSS_CODING) {
+                    // Set A bit
+                    while (true) {
+                        auto start_pointer_ctnt= _rp;
+                        auto access_bit_ctnt = start_pointer_ctnt | access_mask;
+                        auto cas_res = cas_pointer(start_pointer_ctnt, access_bit_ctnt);
+                        if (cas_res) {
+                            break;
+                            _rp = access_bit_ctnt;
+                        }
+                    }
                     uint32_t offset = get_object_slot(_rp);
                     uint64_t slab_id = _rp & slab_id_mask;
                     if (is_degraded_read()) {

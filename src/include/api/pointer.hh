@@ -73,7 +73,7 @@ public:
         return pointer_.compare_exchange_strong(old_value, new_value);
     }
 
-    // ENHANCEMENT: Add size_class bits
+    // ENHANCEMENT: Add size_class bits !!
     // Local RemotablePointer format:
     // | Present | Access | Moving | Evicting | ...    | Hotness | Object Address |
     // | 1 bit   | 1 bit  | 1 bit  | 1 bit    | 4 bits | 8 bits  | 48 bits        |
@@ -104,6 +104,10 @@ public:
 
     static inline uint32_t get_object_slot(uint64_t p) {
         return (p >> object_slot_shift) & (0x1FFFULL);
+    }
+
+    static inline uint64_t get_slab_id(uint64_t p) {
+        return p & slab_id_mask;
     }
 
     static inline uint64_t set_hotness_byte(uint64_t p, uint8_t h) {
@@ -217,6 +221,8 @@ void swap_in_init();
     // Slab ID << 13 + Object Slot -> RemotablePointer *
     extern std::unordered_map<uint64_t, RemotablePointer*> remote_reverse_pointer_map;
 #endif
+
+extern bool set_hole_on_swapping;
 
 } // namespace safe
 

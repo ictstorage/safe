@@ -2,7 +2,6 @@
 #include "common/debug_assert.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
-#include "mm/remote_slab_list.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include <atomic>
@@ -18,7 +17,6 @@ const SizeMap size_map;
 GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
 std::vector<PageHeap *> r_pageheaps;
-std::vector<RemoteSlabLists *> r_slabs_lists;
 
 //==============================================================================
 // Slab ID
@@ -27,7 +25,7 @@ std::vector<RemoteSlabLists *> r_slabs_lists;
 // Slab id is assigned by the runtime, and should be unique
 // Only remote slab has slab id
 common::ConcurrentMap<uint64_t, Slab *> slabid_to_slab_map;
-std::atomic<uint64_t> remote_slab_id_counter;
+std::atomic<uint64_t> remote_slab_id_counter{};
 //==============================================================================
 
 // Add new slab to slabid_to_slab_map
@@ -65,7 +63,7 @@ Slab *find_slab_and_remove(uint64_t slab_id) {
 }
 
 uint64_t get_new_remote_slab_id() {
-    return remote_slab_id_counter.fetch_add(1);
+    return 1 + remote_slab_id_counter.fetch_add(1);
 }
 
 void init_slab_map() {

@@ -9,10 +9,19 @@
 #include <pthread.h>
 #include "common/bitmap.hh"
 #include "common/debug_assert.hh"
+#include "common/debug_info.hh"
 #include "common/macros.hh"
 #include "mm/sizemap.hh"
 
 namespace mm {
+class Slab;
+
+// Use A Intrusive Linked List to manage slabs
+struct SlabIntrusiveListNode {
+    Slab *slab = nullptr; // Pointer to the slab object
+    SlabIntrusiveListNode *next = nullptr; // Pointer to the next node in the list
+    SlabIntrusiveListNode *prev = nullptr; // Pointer to the previous node in the list
+};
 
 enum SlabStatus {
     FREE,
@@ -30,6 +39,7 @@ enum SlabStatus {
 // Slab id is assigned by the runtime, and should be unique
 // Only remote slab has slab id
 class Slab {
+friend class SlabIntrusiveListLock;
 public:
     Slab(void *addr, size_t size, uint32_t lkey, uint32_t rkey, int node_id_) : start_addr(addr), num_pages(size), lkey(lkey), rkey(rkey), node_id_(node_id_) {
         stat = SlabStatus::FREE;
@@ -66,10 +76,12 @@ public:
     // THREAD_LOCAL to CENTRAL_CACHE not need lock
     // Allocate slab from remote node, REMOTE will be set
     // and TRANSFERRING will be set when transferring slab
-    void set_stat(SlabStatus s) {
+    void set_stat(SlabStatus s, uint64_t slab_id = 0) {
         DEBUG_ASSERT(stat != s, "Slab status is already set");
         if (s == SlabStatus::REMOTE) {
             remote_access_count.store(0);
+            DEBUG_ASSERT(slab_id, "Slab ID should not be zero when setting status to REMOTE");
+            slab_id_ = slab_id;
         }
         stat = s;
         if (s == SlabStatus::FREE) {
@@ -81,6 +93,7 @@ public:
             pthread_spin_unlock(&bitmap_lock_);
             object_slot_num_per_slab_ = 0;
             stripe_ = nullptr;
+            slab_id_ = 0;
         }
 
         if (s == SlabStatus::THREAD_LOCAL) {
@@ -139,7 +152,13 @@ public:
     void clear_slot(uint32_t slot_idx) {
         pthread_spin_lock(&bitmap_lock_);
         if (bitmap == nullptr) {
-            DEBUG_PANIC("Bitmap is nullptr, should not happen");
+            if (stat != SlabStatus::FREE && stat != SlabStatus::THREAD_LOCAL) {
+                common::error("Bitmap is nullptr, slab stat: %d", stat);
+                DEBUG_PANIC("Bitmap is nullptr, should not happen");
+            } else {
+                pthread_spin_unlock(&bitmap_lock_);
+                return; // If slab is free or thread local, bitmap is not initialized
+            }
         }
         bitmap->clear(slot_idx);
         pthread_spin_unlock(&bitmap_lock_);
@@ -147,6 +166,9 @@ public:
 
     bool test_slot(uint32_t slot_idx) {
         pthread_spin_lock(&bitmap_lock_);
+        if (bitmap == nullptr) {
+            common::error("Bitmap 0x0, Stat: %d", stat);
+        }
         bool ret = bitmap->test(slot_idx);
         pthread_spin_unlock(&bitmap_lock_);
         return ret;
@@ -154,6 +176,15 @@ public:
 
     bool is_empty() {
         pthread_spin_lock(&bitmap_lock_);
+        if (bitmap == nullptr) {
+            if (stat != SlabStatus::FREE && stat != SlabStatus::THREAD_LOCAL) {
+                common::error("Bitmap is nullptr, slab stat: %d", stat);
+                DEBUG_PANIC("Bitmap is nullptr, should not happen");
+            } else {
+                pthread_spin_unlock(&bitmap_lock_);
+                return true; // If slab is free or thread local, bitmap is not initialized
+            }
+        }
         bool ret = bitmap->if_all_bits_clear();
         pthread_spin_unlock(&bitmap_lock_);
         return ret;
@@ -180,6 +211,17 @@ public:
         return release_lock.compare_exchange_strong(expected, 100);
     }
 
+    uint64_t get_slab_id() const {
+        DEBUG_ASSERT(stat == SlabStatus::REMOTE, "Slab status should be REMOTE to get slab id");
+        return slab_id_;
+    }
+
+    uint64_t set_slab_id(uint64_t id) {
+        DEBUG_ASSERT(stat == SlabStatus::REMOTE, "Slab status should be REMOTE to set slab id");
+        slab_id_ = id;
+        return slab_id_;
+    }
+
     uint32_t lkey;
     uint32_t rkey;
 
@@ -203,6 +245,10 @@ private:
     // only one thread can release the slab
     std::atomic<int> release_lock{0};
     //=========================================================
+    //================= Members for Remote Slab =================
+    SlabIntrusiveListNode list_node;
+    uint64_t slab_id_ = 0; // Slab ID for remote slab, used for RMA
+    // ==========================================================
 };
 
 class SlabComparatorWithSize {

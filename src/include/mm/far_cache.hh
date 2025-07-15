@@ -7,6 +7,7 @@
 #include "common/normal_list.hh"
 #include "mm/page.hh"
 #include "mm/pageheap.hh"
+#include "mm/remote_slabs_list.hh"
 #include "mm/slab.hh"
 #include "mm/thread_slab_cache.hh"
 #include "mm/mm.hh"
@@ -135,10 +136,9 @@ public:
             if (node_id >= ec::ec_k) {
                 slab->set_stat(SlabStatus::PARITY);
                 // Parity slabs are not inserted to remote slab lists
-                // r_slabs_lists[node_id]->insert_slab(slab);
             } else {
-                slab->set_stat(SlabStatus::REMOTE);
-                r_slabs_lists[node_id]->insert_slab(slab);
+                slab->set_stat(SlabStatus::REMOTE, cur_object_allocated_slabs_[size_class].slab_id);
+                // remote_slabs_manager->insert_slab(slab);
             }
         }
         // Get the remote key

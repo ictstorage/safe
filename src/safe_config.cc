@@ -49,12 +49,13 @@ void SafeConfig::add_options() {
     add_option(' ', "local_mm", "Use SAFE as a local memory allocator", false, 3);
     add_option('r', "remote_capacity", "Capacity of remote memory", true, 4);
     add_option('f', "trace_file", "Trace name for testing", true, 5);
-    add_option('g', "granularity", "Swap-in granularity", true, 6);
+    add_option('g', "granularity", "Swap-in granularity [slab] [object]", true, 6);
     add_option('z', "object_size", "Object size", true, 7);
     add_option(' ', "border", "Border of self-coding and cross-coding, only used when granularity == object", true, 8);
     add_option(' ', "degraded", "Degraded mode, one machine will be assumed failed", false, 9);
     add_option(' ', "evictor_num", "Thread number of evicting", true, 10);
     add_option(' ', "rm_cmpct_num", "Thread number of remote compacting", true, 11);
+    add_option(' ', "defrag", "Do defragmentation, only used when granularity == object", false, 12);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -252,6 +253,10 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 std::exit(1);
             }
             remote_memory_compaction = true;
+            break;
+        }
+        case 12: {
+            remote_memory_defrag = true;
             break;
         }
         default:{

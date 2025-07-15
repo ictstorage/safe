@@ -92,6 +92,7 @@ public:
     void insert_head(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->next = head;
+        newNode->prev = nullptr;
         if (head) {
             head->prev = newNode;
         } else {
@@ -103,6 +104,7 @@ public:
     void push_back(T value) {
         LinkedListNode<T>* newNode = new LinkedListNode<T>(value);
         newNode->prev = tail;
+        newNode->next = nullptr;
         if (tail) {
             tail->next = newNode;
         } else {

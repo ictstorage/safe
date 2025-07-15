@@ -5,7 +5,6 @@
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
 #include "mm/pageheap.hh"
-#include "mm/remote_slab_list.hh"
 #include "mm/rm_cmpc.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
@@ -25,7 +24,6 @@ namespace mm {
 
 extern PageHeap *l_pageheap;
 extern std::vector<PageHeap *> r_pageheaps;
-extern std::vector<RemoteSlabLists *> r_slabs_lists;
 extern thread_local ThreadSlabCache *l_thread_slab_cache;
 
 // Add new slab to slabid_to_slab_map
@@ -118,12 +116,11 @@ static inline void statistics_remote_usage_lists() {
     common::info("Total Data Amount: %lu, Total Holes Amount: %lu, Total Frag Amount: %lu, Total Unreleased Amount: %lu, Total Parity Amount: %lu",
                 total_data_amount, total_holes_amount, total_frag_amount, total_unreleased_amount, total_parity_amount);
     // Ratio of total data, holes, frag, unreleased and parity
-    common::info("Total Data Ratio: %f, Total Parity Ratio: %f, Total Holes Ratio: %f, Total Frag Ratio: %f, Total Unreleased Ratio: %f",
-                (double)total_data_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
-                (double)total_parity_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
-                (double)total_holes_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
-                (double)total_frag_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount),
-                (double)total_unreleased_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount + total_unreleased_amount));
+    common::info("Total Data Ratio: %f, Total Parity Ratio: %f, Total Holes Ratio: %f, Total Frag Ratio: %f",
+                (double)total_data_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount),
+                (double)total_parity_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount),
+                (double)total_holes_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount),
+                (double)total_frag_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount));
     common::info("==================================================================");
 }
 

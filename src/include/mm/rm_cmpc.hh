@@ -23,7 +23,7 @@ public:
     ~RemoteMemoryCompaction();
 
 
-    static void remote_memory_compaction_execute(PageHeap **remote_pageheaps);
+    static void remote_memory_compaction_execute(PageHeap **remote_pageheaps, bool defrag = false);
     static void terminate();
 private:
     // Remote memory compaction for a specific size class
@@ -35,13 +35,13 @@ private:
     void calc_delta_local(Slab *valid_slab, Slab *hole_slab, void *delata_buffer);
     // void slab_defrag_baseline(int size_class, int slab_num, std::unique_ptr<std::vector<Slab *>> &slabs);
     void merge_two_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2);
-    void remote_memory_compact_and_defrag(int size_class);
+    uint64_t remote_memory_compact_and_defrag(int size_class);
     std::vector<PageHeap *> remote_pageheaps_;
     // Local buffer for XOR calculation and Parity  calculation
     std::queue<Slab *> buffer_slabs;
     int max_buffer_slabs_ = 10; // Maximum number of 256KiB slabs in the buffer
     bool rpc_compact = false;
-    bool defrag = false;
+    bool defrag_ = false;
     Slab *remote_buffer[ec::ec_m][ec::ec_p];
 };
 

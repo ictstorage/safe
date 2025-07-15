@@ -41,7 +41,7 @@ volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 
 #define IF_RECORD_LATECY 0
-#define PAUSE_BY_TIMEOUT 0
+#define PAUSE_BY_TIMEOUT 1
 
 // IF_RECORD_LATENCY and PAUSE_BY_TIMEOUT only one can be enabled at the same time
 static_assert(IF_RECORD_LATECY != 1 || PAUSE_BY_TIMEOUT == 0,
@@ -336,7 +336,8 @@ void parallel_load_trace(const std::string& filename) {
 //                     Trace Loader (End)
 // ===========================================================================
 
-void test_func(int tid, int threads_num) {
+void test_func(int tid, int threads_num, uint64_t td_cap) {
+    common::info("Thread %d start, threads_num: %d, td_cap: %lu", tid, threads_num, td_cap);
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_register();
     if (tid == 0) {
@@ -347,17 +348,21 @@ void test_func(int tid, int threads_num) {
     std::unordered_map<std::string, struct Obj> l_hashmap;
     uint64_t evictable_size = 0;
     uint64_t memory_usage = 0;
+    int idx = 0;
 
-    // Warm up with 20% traces
-    for (int i = 0; i < traces.size() * 0.2; i++) {
+    while (memory_usage < td_cap) {
+        if (idx >= traces.size()) {
+            common::error("Not enough traces to fill the memory, current memory usage: %lu, target memory usage: %lu", memory_usage, td_cap);
+        }
         // If the key is already in the hashmap
         safe::RemotablePointer *ptr = nullptr;
         int obj_size = 0;
-        if (l_hashmap.find(traces[i].key) != l_hashmap.end()) {
-            auto obj_ = l_hashmap[traces[i].key];
+        if (l_hashmap.find(traces[idx].key) != l_hashmap.end()) {
+            auto obj_ = l_hashmap[traces[idx].key];
             ptr = obj_.rp;
         }
         if (ptr != nullptr) {
+            idx ++;
             continue;
             // Reference the object
             auto obj = ptr;
@@ -371,7 +376,7 @@ void test_func(int tid, int threads_num) {
             obj->cancel_dereference();
         } else {
             // Allocate an object
-            auto size = traces[i].value_size;
+            auto size = traces[idx].value_size;
             auto obj = safe::salloc(size);
             if (obj == nullptr) {
                 common::error("Object allocation failed");
@@ -383,14 +388,12 @@ void test_func(int tid, int threads_num) {
             // memcpy(ptr, &content, sizeof(uint64_t));
             // obj->cancel_dereference();
             // Insert the object into the hashmap
-            l_hashmap[traces[i].key] = {obj, size};
+            l_hashmap[traces[idx].key] = {obj, size};
             if (size >= 512) {
                 evictable_size += size;
             }
             memory_usage += size;
-        }
-        if (memory_usage > 178 * 1024 * 1024) {
-            break;
+            idx ++;
         }
     }
     pthread_barrier_wait(&barrier);
@@ -400,7 +403,7 @@ void test_func(int tid, int threads_num) {
     }
 
     // Start the test
-    auto start_idx = traces.size() * 0.2;
+    auto start_idx = idx;
     for (int i = start_idx; i < traces.size(); i++) {
         if (exit_flag == 1) {
             return;
@@ -460,11 +463,12 @@ int main(int argc, char **argv) {
     parallel_load_trace(safe::test_config.trace_file_name);
     common::info("Trace Loading finish");
     auto threads_num = safe::test_config.thread_num;
+    auto td_cap = (350 * MiB) / threads_num;
 
     // Start threads to test
     std::vector<std::thread> threads;
     for (int i = 0; i < threads_num; i++) {
-        threads.push_back(std::thread(test_func, i, threads_num));
+        threads.push_back(std::thread(test_func, i, threads_num, td_cap));
     }
 
     volatile int reporter_termination = 0;
@@ -493,6 +497,7 @@ int main(int argc, char **argv) {
                 safe::dump_breakdown();
                 #if PAUSE_BY_TIMEOUT
                     common::info("PAUSE");
+                    mm::Evicting::terminate();
                     mm::RemoteMemoryCompaction::terminate();
                     usleep(1000);
                     mm::statistics_remote_usage_lists();
