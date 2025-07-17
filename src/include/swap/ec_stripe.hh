@@ -383,11 +383,16 @@ private:
     int max_try_times= 64; // From MESH paper
 };
 
-class SlabStripeListsLockFree : virtual public SlabStripeListsGeneric {
+class SlabStripeListsFineLock : virtual public SlabStripeListsGeneric {
 public:
-    SlabStripeListsLockFree(int num_size_classes);
-    ~SlabStripeListsLockFree();
-    DISALLOW_COPY_AND_MOVE(SlabStripeListsLockFree);
+    SlabStripeListsFineLock(int num_size_classes) {
+        num_size_classes_ = num_size_classes;
+        for (int i = 0; i < num_size_classes; i++) {
+            sc_lists_.push_back(PerSizeClassStripList());
+        }
+    }
+    ~SlabStripeListsFineLock(){}
+    DISALLOW_COPY_AND_MOVE(SlabStripeListsFineLock);
 
     // Prepares a size class for scanning.
     // Acquires a lock to mark the size class as being scanned for this session.
@@ -405,34 +410,25 @@ public:
     // removed from the ScanList, and the function returns true. Otherwise, returns false.
     // The definition of "meshable" depends on specific application logic.
     FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe** stripe1, SlabStripe** stripe2);
+    int batch_find_merge_able_stripes(int size_class, int max_batch_num, std::vector<FIND_MERGE_ABLE_STRIPE_RESULT_INFO> &stripes);
+    void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes);
 
     // Releases the lock marking the size class as being scanned,
     // indicating the scan session is complete for this size_class.
     void unlock_current_size_class(int size_class);
+    void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount);
 private:
+        // Lock order:
+        // global list lock -> delta list lock
         struct PerSizeClassStripList {
             PerSizeClassStripList() {
-                _using_list.store(&_list_1);
-                _scan_list.store(&_list_2);
-                if (pthread_spin_init(&_scan_lock_try, PTHREAD_PROCESS_PRIVATE) != 0) {
-                    common::error("Failed to initialize spinlock for PerSizeClassStripList");
-                    DEBUG_PANIC("Failed to initialize spinlock in PerSizeClassStripList");
-                }
+                delta_stripe_num = new std::atomic<int>(0);
             }
-            ~PerSizeClassStripList() {
-                pthread_spin_destroy(&_scan_lock_try);
-            }
+            ~PerSizeClassStripList() {}
 
-            // List exposed to evicting threads
-            std::atomic<SlabStripeList *> _using_list;
-            // List exposed to scanning threads
-            std::atomic<SlabStripeList *> _scan_list;
-
-            SlabStripeList _list_1;
-            SlabStripeList _list_2;
-            // Scan time is long
-            // Use trylock to avoid blocking
-            pthread_spinlock_t _scan_lock_try;
+            SlabStripeList delta_list;
+            SlabStripeList global_list;
+            std::atomic<int>* delta_stripe_num; // Number of stripes in the delta list
         };
 
     std::vector<PerSizeClassStripList> sc_lists_;

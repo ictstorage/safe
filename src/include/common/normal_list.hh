@@ -153,6 +153,20 @@ public:
         }
         return false;
     }
+
+    void concat_list(LinkedList<T>& other) {
+        if (other.empty()) return;
+        if (this->empty()) {
+            this->head = other.head;
+            this->tail = other.tail;
+        } else {
+            this->tail->next = other.head;
+            other.head->prev = this->tail;
+            this->tail = other.tail;
+        }
+        other.head = nullptr;
+        other.tail = nullptr; // Clear the other list
+    }
 };
 
 } // namespace common

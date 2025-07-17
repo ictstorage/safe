@@ -4,16 +4,19 @@ import sys
 from remote.start_mn_nohup import start_all_mn_runtime
 from remote.start_mn_nohup import kill_all_mn_runtime
 import server_coor
+import time
 
-all_threads_count = 40
+all_threads_count = 36
 def run_experiments(degraded=False):
     # Configuration
-    per_thread_local_memory_size = 60 # in MiB
+    local_memory_size = 300 # in MiB
     # Base command parts (excluding -c, -r, -t, -g, --evictor_num)
-    user_thread_num = [1, 2, 4, 8, 10, 12, 16, 18, 20, 24, 26, 28, 30, 32, 34, 36, 38]
+    user_thread_num = [4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34]
+    # user_thread_num = [6, 8, 10, 12, 16, 18, 20, 24, 26, 28, 30, 32, 34]
+    # user_thread_num = [6, 8, 10, 14, 22]
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
-        "./build_release/test/workload/test_twitter_trace",
+        "./build_release/test/workload/test_twitter_trace_same_amout",
         "-f", "third-party/twitter_trace/cluster6-50m",
         # "-c", "1GiB", "-r", "300GiB", "-t", "18", "-g", "object",
         # "--evictor_num", "26"
@@ -30,14 +33,16 @@ def run_experiments(degraded=False):
     for u_td_num in user_thread_num:
         # Construct the full command as a list of arguments
         # This is safer than building a single string and using shell=True
-        local_capacity = per_thread_local_memory_size * u_td_num
+        local_capacity = local_memory_size
         evictor_num = all_threads_count - u_td_num
-        command_to_run = base_command_parts + ["-c", f"{local_capacity}MiB", "-r", "300GiB", "-t", str(u_td_num), "-g", "object", "--evictor_num", str(evictor_num)]
+        command_to_run = base_command_parts + ["-c", f"{local_capacity}MiB", "-r", "300GiB", "-t", str(u_td_num), "-g", "object", "--evictor_num", str(evictor_num), "--rm_cmpct_num", "4"]
+        # command_to_run = base_command_parts + ["-c", f"{local_capacity}MiB", "-r", "300GiB", "-t", str(u_td_num), "-g", "object", "--evictor_num", str(evictor_num)]
         
         print(f"[EXP]Running with: user_thread_num='{u_td_num}', local_capacity='{local_capacity}MiB', evictor_num='{evictor_num}'")
         try:
             # Start the MN runtime on the remote server
             start_all_mn_runtime(1)
+            time.sleep(2)
             print("[EXP]MN runtime started successfully.")
             print(f"[EXP]Executing: {' '.join(command_to_run)}")
 

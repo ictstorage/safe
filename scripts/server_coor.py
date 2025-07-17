@@ -51,9 +51,9 @@ import argparse
 import getpass
 import time
 
-default_redis_ip = '***' # REMOVED ***
+default_redis_ip = '10.118.0.42'
 default_redis_port = 6380
-default_redis_passwd = "***REMOVED***"  # REMOVED ***
+default_redis_passwd = "ictstorage"
 namespace = "server_coordinator"
 user = getpass.getuser()
 

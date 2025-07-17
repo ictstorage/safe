@@ -12,8 +12,10 @@
 #include "mm/mm.hh"
 #include "net/net_resource.hh"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -287,6 +289,266 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
         // Parity slabs are not inserted to remote slab lists
     }
     ec::slab_stripe_lists_->add_new_stripe(size_class, stp_);
+}
+
+std::atomic<int> on_flight_reqs{0};
+struct SelfCodingTask {
+    safe::RemotablePointer *rp = nullptr;
+    uint64_t stripe_id;
+    int idx;
+    int return_reqs_num = 0;
+};
+void Evicting::self_coding_async(Slab *slab) {
+    // For every objects on Slab, we split the object into k pieces
+    // and store the k pieces in k different remote objects
+    auto object_num = size_map.get_object_num_per_slab(slab->get_size_class());
+    auto object_size_class = slab->get_size_class();
+    auto object_size = size_map.class_to_size(object_size_class);
+    auto remote_split_size = object_size / ec::ec_k;
+    auto remote_split_size_class = size_map.get_size_class(remote_split_size);
+    auto slab_start_addr = (uint64_t)slab->get_start_addr();
+    void *local_parity_buffer[ec::ec_p];
+    uint32_t parity_lkeys[ec::ec_p];
+    for (int i = 0; i < ec::ec_p; i++) {
+        local_parity_buffer[i] = evicting_instance->parity_slabs[i]->get_start_addr();
+        parity_lkeys[i] = evicting_instance->parity_slabs[i]->lkey;
+    }
+
+    for (int slot_idx = 0; slot_idx < object_num; slot_idx++) {
+        if (slab->test_slot(slot_idx) == 0) {
+            // This slot is not used, skip it
+            continue;
+        }
+        #if (BREAKDOWN_EVICTING)
+            auto start_alloc_remote_object= std::chrono::high_resolution_clock::now();
+        #endif
+        RemoteObjectSlot remote_slots[ec::ec_m];
+        memset(remote_slots, 0, sizeof(RemoteObjectSlot) * ec::ec_m);
+        for (int i = 0; i < ec::ec_m; i++) {
+            remote_slots[i] = evicting_instance->far_cache[i]->allocate_object_with_rkey(remote_split_size_class);
+            if (remote_slots[i].ptr == 0) {
+                common::error("Failed to allocate remote object from node id: %d, ip : %s", i, net::g_net_res->remote_ips[i].c_str());
+                DEBUG_PANIC("Failed to allocate remote object");
+                exit(1);
+            }
+        }
+        #if (BREAKDOWN_EVICTING)
+            auto end_alloc_remote_object= std::chrono::high_resolution_clock::now();
+            auto alloc_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_alloc_remote_object - start_alloc_remote_object);
+            cur_breakdown.allocate_remote_slab += alloc_duration.count();
+        #endif
+
+        // Allocate a new stripe
+        uint32_t objects_offset[ec::ec_k];
+        uint32_t parity_offset[ec::ec_p];
+        Slab *remote_slabs[ec::ec_m];
+        for (int i = 0; i < ec::ec_k; i++) {
+            objects_offset[i] = remote_slots[i].slot_idx;
+            remote_slabs[i] = remote_slots[i].slab;
+        }
+
+        for (int i = ec::ec_k; i < ec::ec_m; i++) {
+            parity_offset[i - ec::ec_k] = remote_slots[i].slot_idx;
+            remote_slabs[i] = remote_slots[i].slab;
+        }
+
+        auto new_stripe = new ec::ObjectStripe(ec::ec_k, objects_offset, ec::ec_p, parity_offset, remote_slabs);
+
+        #if (BREAKDOWN_EVICTING)
+            auto start_set_evicting = std::chrono::high_resolution_clock::now();
+        #endif
+
+        // Get the object pointer
+        auto object_ptr = slab_start_addr + slot_idx * object_size;
+        uint64_t object_content = *(uint64_t *)object_ptr;
+        safe::RemotablePointer *rp = (safe::RemotablePointer *)object_content;
+        auto pointer_content = rp->load_pointer();
+        auto addr_from_rp = pointer_content & safe::RemotablePointer::address_mask;
+        // DEBUG
+        {
+            new_stripe->debug_set_rp((uint64_t)rp);
+            DEBUG_ASSERT(addr_from_rp == object_ptr, "Object pointer should be the same");
+        }
+
+        // Set Object Pointer E bit
+        auto retry = 0;
+        uint64_t new_pointer_content = 0;
+        while (true) {
+            if (retry) {
+                pointer_content = rp->load_pointer();
+            }
+            if (pointer_content & safe::RemotablePointer::evicting_mask || pointer_content & safe::RemotablePointer::moving_mask) {
+                DEBUG_PANIC("M/E bit should not be set");
+            }
+
+            // If A bit set
+            if(pointer_content & safe::RemotablePointer::access_mask) {
+                retry = 1;
+                continue;
+            }
+
+            new_pointer_content = pointer_content | safe::RemotablePointer::evicting_mask;
+            if (!rp->cas_pointer(pointer_content, new_pointer_content)) {
+                retry = 1;
+                continue;
+            }
+            break;
+        }
+        #if (BREAKDOWN_EVICTING)
+            auto end_set_pointer_evicting = std::chrono::high_resolution_clock::now();
+            auto set_pointer_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_set_pointer_evicting - start_set_evicting);
+            cur_breakdown.set_pointer_evicting += set_pointer_duration.count();
+        #endif
+
+        // Send data splits
+        for (int i = 0; i < ec::ec_k; i++) {
+            auto l_split_addr= slab_start_addr + slot_idx * object_size + i * remote_split_size;
+            auto r_split_addr = remote_slots[i].ptr;
+            auto rkey = remote_slots[i].slab->rkey;
+            auto node_id = remote_slabs[i]->get_node_id();
+            auto rc = net::tl_net_res->rcs[node_id];
+
+            ibv_qp *qp = rc->get_qp();
+            ibv_sge sge;
+            memset(&sge, 0, sizeof(sge));
+            sge.addr = (uintptr_t)l_split_addr;
+            sge.length = remote_split_size;
+            sge.lkey = slab->lkey;
+
+            ibv_send_wr wr;
+            memset(&wr, 0, sizeof(wr));
+            wr.sg_list = &sge;
+            wr.num_sge = 1;
+            wr.opcode = IBV_WR_RDMA_WRITE;
+            wr.send_flags = IBV_SEND_SIGNALED;
+            wr.wr.rdma.remote_addr = r_split_addr;
+            wr.wr.rdma.rkey = rkey;
+            ibv_send_wr *bad_wr = nullptr;
+            if (ibv_post_send(qp, &wr, &bad_wr)) {
+                DEBUG_PANIC("Failed to post send request");
+            }
+            // new_stripe->debug_set_rma_write_remote_object_addr(r_split_addr, i);
+        }
+        #if (BREAKDOWN_EVICTING)
+            auto end_send_data_reqs = std::chrono::high_resolution_clock::now();
+            auto send_data_reqs_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_send_data_reqs - end_set_pointer_evicting);
+            cur_breakdown.send_data_reqs += send_data_reqs_duration.count();
+        #endif
+
+        // Do EC
+        uint8_t *data[ec::ec_k];
+        uint8_t *parity[ec::ec_p];
+        int len = remote_split_size;
+        for (int i = 0; i < ec::ec_k; i++) {
+            auto l_split_addr= slab_start_addr + slot_idx * object_size + i * remote_split_size;
+            data[i] = reinterpret_cast<uint8_t*>(l_split_addr);
+        }
+        for (int i = 0; i < ec::ec_p; i++) {
+            parity[i] = reinterpret_cast<uint8_t*>(local_parity_buffer[i]);
+        }
+        ec_encode_data(len, ec::ec_k, ec::ec_p, ec::g_tbls,data, parity);
+
+        #if (BREAKDOWN_EVICTING)
+            auto end_do_ec = std::chrono::high_resolution_clock::now();
+            auto do_ec_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_do_ec - end_send_data_reqs);
+            cur_breakdown.do_ec += do_ec_duration.count();
+        #endif
+
+        // Wait for data splits
+        ibv_wc wcs[ec::ec_m];
+        int complete_num = 0;
+        memset(wcs, 0, sizeof(wcs));
+        do {
+            auto poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_k, wcs);
+            if (poll_result < 0) {
+                DEBUG_PANIC("Failed to poll send cq");
+            }
+            for (int i = 0; i < poll_result; i++) {
+                if (wcs[i].status != IBV_WC_SUCCESS) {
+                    common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                    exit(1);
+                }
+            }
+            complete_num += poll_result;
+        } while (complete_num < ec::ec_k);
+        #if (BREAKDOWN_EVICTING)
+            auto end_wait_data_reqs = std::chrono::high_resolution_clock::now();
+            auto wait_data_reqs_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_wait_data_reqs - end_do_ec);
+            cur_breakdown.wait_data_reqs += wait_data_reqs_duration.count();
+        #endif
+
+        // Send Parity
+        for (int i = 0; i < ec::ec_p; i++) {
+            auto l_split_addr= local_parity_buffer[i];
+            auto r_split_addr = remote_slots[i + ec::ec_k].ptr;
+            auto rkey = remote_slots[i + ec::ec_k].slab->rkey;
+            auto node_id = remote_slabs[i + ec::ec_k]->get_node_id();
+            auto rc = net::tl_net_res->rcs[node_id];
+
+            ibv_qp *qp = rc->get_qp();
+            ibv_sge sge;
+            memset(&sge, 0, sizeof(sge));
+            sge.addr = (uintptr_t)l_split_addr;
+            sge.length = remote_split_size;
+            sge.lkey = parity_lkeys[i];
+
+            ibv_send_wr wr;
+            memset(&wr, 0, sizeof(wr));
+            wr.sg_list = &sge;
+            wr.num_sge = 1;
+            wr.opcode = IBV_WR_RDMA_WRITE;
+            wr.send_flags = IBV_SEND_SIGNALED;
+            wr.wr.rdma.remote_addr = r_split_addr;
+            wr.wr.rdma.rkey = rkey;
+            ibv_send_wr *bad_wr = nullptr;
+            if (ibv_post_send(qp, &wr, &bad_wr)) {
+                DEBUG_PANIC("Failed to post send request");
+            }
+        }
+
+        memset(wcs, 0, sizeof(wcs));
+        complete_num = 0;
+        do {
+            auto poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_p, wcs);
+            if (poll_result < 0) {
+                DEBUG_PANIC("Failed to poll send cq");
+            }
+            for (int i = 0; i < poll_result; i++) {
+                if (wcs[i].status != IBV_WC_SUCCESS) {
+                    common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                    exit(1);
+                }
+            }
+            complete_num += poll_result;
+        } while (complete_num < ec::ec_p);
+
+        #if (BREAKDOWN_EVICTING)
+            auto end_transfer_parity = std::chrono::high_resolution_clock::now();
+            auto transfer_parity_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_transfer_parity - end_wait_data_reqs);
+            cur_breakdown.transfer_parity += transfer_parity_duration.count();
+        #endif
+
+        // Set Object Pointer R bit
+        uint64_t r_pointer_content = 0;
+        // Set the object slot to the slab id.
+        r_pointer_content = safe::RemotablePointer::set_stripe_id(r_pointer_content, new_stripe->get_stripe_id());
+        // Set the object slot to the object slot.
+        r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, slot_idx);
+        auto res = rp->cas_pointer(new_pointer_content, r_pointer_content);
+        if (!res) {
+            // If CAS failed, set slab->set_slot(slot_idx)
+            slab->clear_slot(slot_idx);
+        }
+        { // DEBUG
+            rp->r_slab_ = remote_slabs[0];
+            rp->r_offset = remote_slots[0].slot_idx;
+        }
+        #if (BREAKDOWN_EVICTING)
+            auto end_set_pointer_remote = std::chrono::high_resolution_clock::now();
+            auto set_pointer_remote_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_set_pointer_remote - end_transfer_parity);
+            cur_breakdown.set_pointer_remote += set_pointer_remote_duration.count();
+        #endif
+    }
 }
 
 void Evicting::self_coding(Slab *slab) {

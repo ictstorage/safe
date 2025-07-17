@@ -4,6 +4,7 @@ import sys
 from remote.start_mn_nohup import start_all_mn_runtime
 from remote.start_mn_nohup import kill_all_mn_runtime
 import server_coor
+import time
 
 
 def run_experiments(degraded=False):
@@ -15,8 +16,8 @@ def run_experiments(degraded=False):
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
         "./build_release/test/swap/test_sc_and_cc",
-        "-c", "1GiB", "-r", "300GiB", "-t", "18", "-g", "object",
-        "--evictor_num", "26"
+        "-c", "1GiB", "-r", "300GiB", "-t", "26", "-g", "object",
+        "--evictor_num", "10"
     ]
 
     if degraded:
@@ -38,6 +39,7 @@ def run_experiments(degraded=False):
             try:
                 # Start the MN runtime on the remote server
                 start_all_mn_runtime(1)
+                time.sleep(2)
                 print("[EXP]MN runtime started successfully.")
                 print(f"[EXP]Executing: {' '.join(command_to_run)}")
 

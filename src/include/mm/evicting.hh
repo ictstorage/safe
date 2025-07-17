@@ -49,6 +49,7 @@ private:
     void evict_non_cold_slabs(int min_evicting_size_class);
     void cross_coding(Slab **slabs, int slab_num);
     void self_coding(Slab *slab);
+    void self_coding_async(Slab *slab);
 
     Slab **cold_slabs_batch;
     int max_batch_num;

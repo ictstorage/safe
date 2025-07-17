@@ -1,10 +1,12 @@
 #include "swap/ec_stripe.hh"
+#include "api/pointer.hh"
 #include "common/concurrent_map.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "common/normal_list.hh"
 #include "mm/rm_cmpc.hh"
 #include "mm/sizemap.hh"
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -44,7 +46,7 @@ void ec_init(int failure_node) {
         gf_gen_decode_matrix(encode_matrix, decode_matrix, invert_matrix, decode_index, src_err_list, src_in_err, nerrs, nsrcerrs, ec_k, ec_m);
         ec_init_tables(ec_k, nerrs, decode_matrix, g_de_tbls);
     }
-    slab_stripe_lists_ = std::make_unique<SlabStripeListsLock>(mm::size_map.get_size_class_num());
+    slab_stripe_lists_ = std::make_unique<SlabStripeListsFineLock>(mm::size_map.get_size_class_num());
 }
 
 stripe_id_t new_stripe_id() {
@@ -179,20 +181,42 @@ void SlabStripeListsLock::batch_remove_empty_stripes(int size_class, std::vector
     }
 
     auto head = ss_list.list.get_head();
-    int count = 0;
     while (head != nullptr) {
         auto stripe = head->get_data();
-        if (stripe->get_holes() == 0) {
-            // If the stripe is empty, we will remove it from the list
-            auto next = head->get_next();
-            ss_list.list.remove(head);
-            ss_list.stripe_num--;
-            empty_stripes.push_back(stripe);
-            head = next;
+        if (safe::set_hole_on_swapping) {
+            if (stripe->get_holes() == 0) {
+                // If the stripe is empty, we will remove it from the list
+                auto next = head->get_next();
+                ss_list.list.remove(head);
+                ss_list.stripe_num--;
+                empty_stripes.push_back(stripe);
+                head = next;
+            } else {
+                head = head->get_next();
+            }
         } else {
-            head = head->get_next();
+            int valid_count = 0;
+            int slot_count_per_slab = mm::size_map.get_object_num_per_slab(size_class);
+            for (int i = 0; i < ec_k; i++) {
+                auto slab = stripe->get_slab(i);
+                auto available_slot_num = slab->get_available_slot_num();
+                valid_count += slot_count_per_slab - available_slot_num;
+            }
+            if (valid_count == 0) {
+                // If the stripe is empty, we will remove it from the list
+                auto next = head->get_next();
+                ss_list.list.remove(head);
+                ss_list.stripe_num--;
+                for (int i = 0; i < ec_k; i++) {
+                    // Set all holes to 0, meaning all slabs are empty
+                    stripe->set_stripe_holes(i);
+                }
+                empty_stripes.push_back(stripe);
+                head = next;
+            } else {
+                head = head->get_next();
+            }
         }
-        count++;
     }
     (void)pthread_spin_unlock(&ss_list.lock);
 }
@@ -500,5 +524,402 @@ FIND_MESHABLE_STRIPE_RESULT SlabStripeListsLock::find_two_meshable_stripes(int s
     (void)pthread_spin_unlock(&ss_list.lock);
     return ret;
 };
+
+void SlabStripeListsFineLock::add_new_stripe(int size_class, SlabStripe *stripe) {
+    if (size_class < 0 || size_class >= num_size_classes_) {
+        common::error("SlabStripeListsFineLock: size_class out of range");
+        DEBUG_PANIC("SlabStripeListsFineLock: size_class out of range");
+        return;
+    }
+    auto &list = sc_lists_[size_class];
+    (void)pthread_spin_lock(&list.delta_list.lock);
+    list.delta_list.list.push_back(stripe);
+    list.delta_list.stripe_num++;
+    list.delta_stripe_num->store(list.delta_list.stripe_num);
+    (void)pthread_spin_unlock(&list.delta_list.lock);
+}
+
+bool SlabStripeListsFineLock::lock_current_size_class(int size_class) {
+    auto &list = sc_lists_[size_class];
+    auto cur_delta_stripe_num = list.delta_stripe_num->load();
+    if (cur_delta_stripe_num < 64) {
+        return true;
+    }
+    // Concat delta list to global list
+    (void)pthread_spin_lock(&list.global_list.lock);
+    (void)pthread_spin_lock(&list.delta_list.lock);
+    list.global_list.list.concat_list(list.delta_list.list);
+    cur_delta_stripe_num = list.delta_list.stripe_num;
+    list.delta_list.stripe_num = 0;
+    list.delta_stripe_num->store(0);
+    list.global_list.stripe_num += cur_delta_stripe_num;
+    (void)pthread_spin_unlock(&list.delta_list.lock);
+    (void)pthread_spin_unlock(&list.global_list.lock);
+    return true;
+}
+
+void SlabStripeListsFineLock::unlock_current_size_class(int size_class) {
+}
+
+void SlabStripeListsFineLock::batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes) {
+    if (size_class < 0 || size_class >= num_size_classes_) {
+        common::error("SlabStripeListsFineLock: size_class out of range");
+        DEBUG_PANIC("SlabStripeListsFineLock: size_class out of range");
+        return;
+    }
+    auto &list = sc_lists_[size_class];
+    (void)pthread_spin_lock(&list.global_list.lock);
+    if (list.global_list.list.empty()) {
+        // If the list is empty, we will return
+        (void)pthread_spin_unlock(&list.global_list.lock);
+        return;
+    }
+    auto head = list.global_list.list.get_head();
+    while (head != nullptr) {
+        auto stripe = head->get_data();
+        if (safe::set_hole_on_swapping) {
+            if (stripe->get_holes() == 0) {
+                // If the stripe is empty, we will remove it from the list
+                auto next = head->get_next();
+                list.global_list.list.remove(head);
+                list.global_list.stripe_num--;
+                empty_stripes.push_back(stripe);
+                head = next;
+            } else {
+                head = head->get_next();
+            }
+        } else {
+            int valid_count = 0;
+            int slot_count_per_slab = mm::size_map.get_object_num_per_slab(size_class);
+            for (int i = 0; i < ec_k; i++) {
+                auto slab = stripe->get_slab(i);
+                auto available_slot_num = slab->get_available_slot_num();
+                valid_count += slot_count_per_slab - available_slot_num;
+            }
+            if (valid_count == 0) {
+                // If the stripe is empty, we will remove it from the list
+                auto next = head->get_next();
+                list.global_list.list.remove(head);
+                list.global_list.stripe_num--;
+                for (int i = 0; i < ec_k; i++) {
+                    // Set all holes to 0, meaning all slabs are empty
+                    stripe->set_stripe_holes(i);
+                }
+                empty_stripes.push_back(stripe);
+                head = next;
+            } else {
+                head = head->get_next();
+            }
+        }
+    }
+    (void)pthread_spin_unlock(&list.global_list.lock);
+}
+
+int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int max_batch_num, std::vector<FIND_MERGE_ABLE_STRIPE_RESULT_INFO> &stripes) {
+    int ret_code = -1;
+    int found_count = 0;
+    int rotate_count = 0;
+
+    if (size_class < 0 || size_class >= num_size_classes_) {
+        common::error("SlabStripeListsFineLock: size_class out of range");
+        DEBUG_PANIC("SlabStripeListsFineLock: size_class out of range");
+    }
+
+    auto &list = sc_lists_[size_class];
+    (void)pthread_spin_lock(&list.global_list.lock);
+    if (list.global_list.list.empty()) {
+        // If the list is empty, we will return false
+        (void)pthread_spin_unlock(&list.global_list.lock);
+        return ret_code;
+    }
+
+    if (list.global_list.stripe_num < 64) {
+        // If the list has less than 2 stripes, we will return false
+        (void)pthread_spin_unlock(&list.global_list.lock);
+        return ret_code;
+    }
+
+    while (rotate_count < max_try_times && found_count < max_batch_num) {
+        // Rotate the list
+        auto head = list.global_list.list.pop_front();
+        list.global_list.list.push_back(head);
+        rotate_count++;
+
+        // Get Head and Tail of the list
+        // Try head and tail, if not meshable, try head->next and tail->prev
+        // Until head->next == tail->prev or head == tail
+        auto left_node = list.global_list.list.get_head();
+        auto right_node = list.global_list.list.get_tail();
+
+        while (left_node != right_node && left_node->get_prev() != right_node) {
+            // Check if two stripes are merge-able
+            auto stripe1 = left_node->get_data();
+            auto stripe2 = right_node->get_data();
+            auto merge_able_ = merge_able(stripe1, stripe2);
+            if (merge_able_ == AllStripesEmpty) {
+                // Add two empty stripes to the result
+                FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_EMPTY_STRIPE, stripe1, stripe2);
+                stripes.push_back(stripe_info);
+                found_count++;
+
+                // Remove the two stripes from the list
+                auto next_left_node = left_node->get_next();
+                auto prev_right_node = right_node->get_prev();
+                list.global_list.list.remove(left_node);
+                list.global_list.list.remove(right_node);
+                list.global_list.stripe_num -= 2;
+                if (found_count >= max_batch_num) {
+                    break;
+                }
+                if (next_left_node == right_node || prev_right_node == left_node) {
+                    // If the next left node is the same as the right node, we will break
+                    break;
+                }
+                left_node = next_left_node;
+                right_node = prev_right_node;
+            } else if (merge_able_ == StripeOneEmpty) {
+                // Add stripe1 to the result
+                FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_EMPTY_STRIPE, stripe1, nullptr);
+                stripes.push_back(stripe_info);
+                found_count++;
+
+                // Remove stripe1 from the list
+                auto next_left_node = left_node->get_next();
+                list.global_list.list.remove(left_node);
+                list.global_list.stripe_num--;
+
+                if (found_count >= max_batch_num) {
+                    break;
+                }
+                left_node = next_left_node;
+            } else if (merge_able_ == StripeTwoEmpty) {
+                // Add stripe2 to the result
+                FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_EMPTY_STRIPE, nullptr, stripe2);
+                stripes.push_back(stripe_info);
+                found_count++;
+                // Remove stripe2 from the list
+                auto prev_right_node = right_node->get_prev();
+                list.global_list.list.remove(right_node);
+                list.global_list.stripe_num--;
+                if (found_count >= max_batch_num) {
+                    break;
+                }
+                // Move right_node to prev
+                right_node = prev_right_node;
+            } else if (merge_able_ == MergeAble) {
+                // If two stripes are merge-able, we will add them to the result
+                FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_MESHABLE_STRIPE_SUCCESS, stripe1, stripe2);
+                stripes.push_back(stripe_info);
+                found_count++;
+                // Remove the two stripes from the list
+                auto next_left_node = left_node->get_next();
+                auto prev_right_node = right_node->get_prev();
+                list.global_list.list.remove(left_node);
+                list.global_list.list.remove(right_node);
+                list.global_list.stripe_num -= 2;
+                if (found_count >= max_batch_num) {
+                    break;
+                }
+                if (next_left_node == right_node || prev_right_node == left_node) {
+                    // If the next left node is the same as the right node, we will break
+                    break;
+                }
+                left_node = next_left_node;
+                right_node = prev_right_node;
+            } else {
+                DEBUG_ASSERT(merge_able_ == NotMergeAble, "Merge able result should be one of the defined values");
+                // If two stripes are not meshable, we will try next
+                left_node = left_node->get_next();
+                right_node = right_node->get_prev();
+            }
+        }
+    }
+
+    if (found_count > 0) {
+        ret_code = found_count;
+    } else {
+        // If no meshable stripes found, we will return -1
+        ret_code = -1;
+    }
+    (void)pthread_spin_unlock(&list.global_list.lock);
+    return ret_code;
+}
+
+void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount) {
+    if (size_class < 0 || size_class >= num_size_classes_) {
+        common::error("SlabStripeLists: size_class out of range");
+        DEBUG_PANIC("SlabStripeLists: size_class out of range");
+        return;
+    }
+    *data_amount = 0;
+    *hole_amount = 0;
+    *frag_amount = 0;
+    *uncollected_amount = 0;
+    *parity_amount = 0;
+
+    // Collect statistics about stripe holes
+    auto &ss_list = sc_lists_[size_class];
+    pthread_spin_lock(&ss_list.global_list.lock);
+    if (ss_list.global_list.list.empty()) {
+        // If the list is empty, we will return
+        pthread_spin_unlock(&ss_list.global_list.lock);
+        return;
+    }
+
+    auto head = ss_list.global_list.list.get_head();
+    while (head != nullptr) {
+        auto stripe = head->get_data();
+        if (stripe == nullptr) {
+            common::error("Stripe is null in statistics_stripe_holes");
+            DEBUG_PANIC("Stripe is null in statistics_stripe_holes");
+            pthread_spin_unlock(&ss_list.global_list.lock);
+            return;
+        }
+
+        // Calculate the amount of data, holes, and fragmentation
+        int using_slab = 0;
+        for (int i = 0; i < ec_k; i++) {
+            // If hole in here, we will count it as a hole
+            // If it's hole, access slab is ilegal
+            if ((stripe->get_holes() & (1 << i)) == 0) {
+                // This slab is a hole, we will not count it
+                continue;
+            }
+            auto slab = stripe->get_slab(i);
+            auto slot_ = mm::size_map.get_object_num_per_slab(size_class);
+            auto available_slot = slab->get_available_slot_num();
+            if (available_slot < slot_) {
+                *frag_amount += available_slot * mm::size_map.class_to_size(size_class);
+                *data_amount += (slot_ - available_slot) * mm::size_map.class_to_size(size_class);
+                using_slab++;
+            }
+        }
+        if (using_slab != 0) {
+            *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *parity_amount += ec_p * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+        } else {
+            *uncollected_amount += ec_m * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+        }
+        head = head->get_next();
+    }
+    pthread_spin_unlock(&ss_list.delta_list.lock);
+    pthread_spin_lock(&ss_list.delta_list.lock);
+    if (ss_list.delta_list.list.empty()) {
+        // If the list is empty, we will return
+        pthread_spin_unlock(&ss_list.delta_list.lock);
+        return;
+    }
+
+    head = ss_list.delta_list.list.get_head();
+    while (head != nullptr) {
+        auto stripe = head->get_data();
+        if (stripe == nullptr) {
+            common::error("Stripe is null in statistics_stripe_holes");
+            DEBUG_PANIC("Stripe is null in statistics_stripe_holes");
+            pthread_spin_unlock(&ss_list.delta_list.lock);
+            return;
+        }
+
+        // Calculate the amount of data, holes, and fragmentation
+        int using_slab = 0;
+        for (int i = 0; i < ec_k; i++) {
+            // If hole in here, we will count it as a hole
+            // If it's hole, access slab is ilegal
+            if ((stripe->get_holes() & (1 << i)) == 0) {
+                // This slab is a hole, we will not count it
+                continue;
+            }
+            auto slab = stripe->get_slab(i);
+            auto slot_ = mm::size_map.get_object_num_per_slab(size_class);
+            auto available_slot = slab->get_available_slot_num();
+            if (available_slot < slot_) {
+                *frag_amount += available_slot * mm::size_map.class_to_size(size_class);
+                *data_amount += (slot_ - available_slot) * mm::size_map.class_to_size(size_class);
+                using_slab++;
+            }
+        }
+        if (using_slab != 0) {
+            *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *parity_amount += ec_p * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+        } else {
+            *uncollected_amount += ec_m * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+        }
+        head = head->get_next();
+    }
+    pthread_spin_unlock(&ss_list.delta_list.lock);
+    common::info("Statistics for size class %d: Data Amount: %lu, Hole Amount: %lu, Fragmentation Amount: %lu, Uncollected Amount: %lu, Parity Amount: %lu",
+                size_class, *data_amount, *hole_amount, *frag_amount, *uncollected_amount, *parity_amount); 
+}
+
+FIND_MESHABLE_STRIPE_RESULT SlabStripeListsFineLock::find_two_meshable_stripes(int size_class, SlabStripe** stripe1, SlabStripe** stripe2) {
+    auto ret = FIND_MESHABLE_STRIPE_FAILED;
+    *stripe1 = *stripe2 = nullptr;
+    if (size_class < 0 || size_class >= num_size_classes_) {
+        common::error("SlabStripeListsFineLock: size_class out of range");
+        DEBUG_PANIC("SlabStripeListsFineLock: size_class out of range");
+        return ret;
+    }
+    auto &list = sc_lists_[size_class];
+    (void)pthread_spin_lock(&list.global_list.lock);
+
+    if (list.global_list.list.empty()) {
+        ret = FIND_MESHABLE_STRIPE_FAILED;
+        (void)pthread_spin_unlock(&list.global_list.lock);
+        return ret;
+    }
+
+    if (list.global_list.stripe_num < 64) {
+        ret = FIND_MESHABLE_STRIPE_FAILED;
+        (void)pthread_spin_unlock(&list.global_list.lock);
+        return ret;
+    }
+
+    int try_count = 0;
+    while (try_count < max_try_times) {
+        try_count++;
+        // Rotate the list
+        auto head = list.global_list.list.pop_front();
+        list.global_list.list.push_back(head);
+
+        auto left_node = list.global_list.list.get_head();
+        auto right_node = list.global_list.list.get_tail();
+        while (left_node != right_node && left_node->get_prev() != right_node) {
+            auto holes1 = left_node->get_data()->get_holes();
+            auto holes2 = right_node->get_data()->get_holes();
+            if (holes1 == 0 || holes2 == 0) {
+                ret = FIND_EMPTY_STRIPE;
+                if (holes1 == 0) {
+                    *stripe1 = left_node->get_data();
+                    list.global_list.list.remove(left_node);
+                    list.global_list.stripe_num--;
+                }
+                if (holes2 == 0) {
+                    *stripe2 = right_node->get_data();
+                    list.global_list.list.remove(right_node);
+                    list.global_list.stripe_num--;
+                }
+                break;
+            } else if (holes1 != stripe_holes_mask && holes2 != stripe_holes_mask) {
+                if (SlabStripePerfetMeshable(holes1, holes2)) {
+                    *stripe1 = left_node->get_data();
+                    *stripe2 = right_node->get_data();
+                    ret = FIND_MESHABLE_STRIPE_SUCCESS;
+                    list.global_list.list.remove(left_node);
+                    list.global_list.list.remove(right_node);
+                    list.global_list.stripe_num -= 2;
+                    break;
+                }
+            }
+            left_node = left_node->get_next();
+            right_node = right_node->get_prev();
+        }
+        if (ret == FIND_MESHABLE_STRIPE_SUCCESS || ret == FIND_EMPTY_STRIPE) {
+            break;
+        }
+    }
+
+    (void)pthread_spin_unlock(&list.global_list.lock);
+    return ret;
+}
 
 } // namespace ec

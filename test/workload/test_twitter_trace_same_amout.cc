@@ -337,7 +337,7 @@ void parallel_load_trace(const std::string& filename) {
 // ===========================================================================
 
 void test_func(int tid, int threads_num, uint64_t td_cap) {
-    common::info("Thread %d start, threads_num: %d, td_cap: %lu", tid, threads_num, td_cap);
+    // common::info("Thread %d start, threads_num: %d, td_cap: %lu", tid, threads_num, td_cap);
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_register();
     if (tid == 0) {
