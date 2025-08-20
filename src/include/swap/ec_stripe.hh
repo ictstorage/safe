@@ -273,6 +273,8 @@ private:
 };
 
 ObjectStripe *object_stripe_find_and_remove(stripe_id_t stripe_id);
+SlabStripe *slab_stripe_find(stripe_id_t stripe_id);
+void slab_stripe_add(stripe_id_t stripe_id, SlabStripe *stripe);
 
 struct SlabStripeList {
     common::LinkedList<SlabStripe*> list;
@@ -323,7 +325,8 @@ public:
         uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount) = 0;
 };
 
-extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_;
+extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_cc_; // Cross-coding stripe lists
+extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_sc_; // Self-coding stripe lists
 
 // Trivial lock implementation for SlabStripeLists
 class SlabStripeListsLock : virtual public SlabStripeListsGeneric {

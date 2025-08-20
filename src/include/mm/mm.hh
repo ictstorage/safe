@@ -94,7 +94,7 @@ static inline void statistics_remote_usage_lists() {
         uint64_t frag_amount_ = 0;
         uint64_t unreleased_amount_ = 0;
         uint64_t parity_amount_ = 0;
-        ec::slab_stripe_lists_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
+        ec::slab_stripe_lists_cc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
         if (data_amount_ == 0 && holes_amount_ == 0 && frag_amount_ == 0 && unreleased_amount_ == 0) {
             continue; // Skip empty size classes
         }

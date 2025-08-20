@@ -7,6 +7,7 @@
 #include "mm/rm_cmpc.hh"
 #include "mm/sizemap.hh"
 #include <cinttypes>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -25,9 +26,12 @@ unsigned char *g_de_tbls = nullptr;
 
 std::atomic<uint64_t> stripe_id_counter{0};
 common::ConcurrentMap<stripe_id_t, ObjectStripe *> stripe_map;
+common::ConcurrentMap<stripe_id_t, SlabStripe *> slab_stripe_map;
 
 // List of slab stripes
-std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_;
+int min_sc_size_class = INT_MAX;
+std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_cc_;
+std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_sc_;
 
 void ec_init(int failure_node) {
     int nerrs, nsrcerrs;
@@ -46,7 +50,8 @@ void ec_init(int failure_node) {
         gf_gen_decode_matrix(encode_matrix, decode_matrix, invert_matrix, decode_index, src_err_list, src_in_err, nerrs, nsrcerrs, ec_k, ec_m);
         ec_init_tables(ec_k, nerrs, decode_matrix, g_de_tbls);
     }
-    slab_stripe_lists_ = std::make_unique<SlabStripeListsFineLock>(mm::size_map.get_size_class_num());
+    slab_stripe_lists_cc_ = std::make_unique<SlabStripeListsFineLock>(mm::size_map.get_size_class_num());
+    slab_stripe_lists_sc_ = std::make_unique<SlabStripeListsFineLock>(mm::size_map.get_size_class_num());
 }
 
 stripe_id_t new_stripe_id() {
@@ -145,6 +150,30 @@ ObjectStripe *object_stripe_find_and_remove(stripe_id_t stripe_id) {
     ObjectStripe *stripe = nullptr;
     auto res = stripe_map.obtain(stripe_id, stripe);
     return stripe;
+}
+
+SlabStripe *slab_stripe_find(stripe_id_t stripe_id) {
+    SlabStripe *stripe = nullptr;
+    auto res = slab_stripe_map.find(stripe_id, stripe);
+    if (res == false) {
+        common::error("Failed to find slab stripe with ID %lu", stripe_id);
+        DEBUG_PANIC("Failed to find slab stripe");
+        return nullptr;
+    }
+    return stripe;
+}
+
+void slab_stripe_add(stripe_id_t stripe_id, SlabStripe *stripe) {
+    if (stripe == nullptr) {
+        common::error("SlabStripe: stripe is null");
+        DEBUG_PANIC("SlabStripe: stripe is null");
+        return;
+    }
+    auto res = slab_stripe_map.insert(stripe_id, stripe);
+    if (!res) {
+        common::error("Failed to add slab stripe with ID %lu", stripe_id);
+        DEBUG_PANIC("Failed to add slab stripe");
+    }
 }
 
 ObjectStripe::ObjectStripe(int object_num, uint32_t *objects_offset, int parity_num, uint32_t *parity_offset, mm::Slab **slabs) {

@@ -29,7 +29,7 @@
 namespace safe {
 
 #define BREAKDOW_POINTER_SET 0
-#define RELEASE_SLAB_ON_SWAPPING 0
+#define RELEASE_SLAB_ON_SWAPPING 1
 uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
 bool set_hole_on_swapping = true;
@@ -567,6 +567,136 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
     #if (BREAKDOWN_EXP)
         breakdown.release_resource += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::high_resolution_clock::now() - pointer_set_end).count();
     #endif
+}
+
+void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe(ec::stripe_id_t stripe_id, int idx,
+    std::chrono::high_resolution_clock::time_point start, uint32_t remote_dereference_timeout) {
+    // 1. Get stripe metadata from stripe_map
+    ec::SlabStripe *stripe = nullptr;
+    void *local_obj_addr = nullptr;
+    uint32_t local_object_lkey = 0;
+    auto object_size = mm::size_map.class_to_size(size_class_);
+    mm::Slab *remote_slabs[ec::ec_m];
+    uint32_t remote_offset[ec::ec_m];
+    stripe = ec::slab_stripe_find(stripe_id);
+    if (stripe == nullptr) {
+        common::error("Failed to find stripe in stripe_map");
+        DEBUG_PANIC("Failed to find stripe in stripe_map");
+        return;
+    }
+
+    for (int i = 0; i < ec::ec_m; i++) {
+        remote_slabs[i] = stripe->get_slab(i);
+        DEBUG_ASSERT(remote_slabs[i], "Failed to find slab in stripe, remote slab is null");
+        remote_offset[i] = idx;
+    }
+
+    // 2. Allocate an object in threadlocal cache
+    auto obj_ = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class_);
+    DEBUG_ASSERT(obj_.ptr, "Failed to allocate object in thread local slab cache");
+    local_obj_addr = obj_.ptr;
+    local_object_lkey = obj_.lkey;
+
+    // 3. Send ec::ec_k rdma_read requests to remote nodes
+    uint64_t remote_splits[ec::ec_k];
+    uint32_t remote_split_rkeys[ec::ec_k];
+    int remote_nodes_id[ec::ec_k];
+    auto split_size_class= stripe->get_slab(0)->get_size_class();
+    auto split_size = mm::size_map.class_to_size(split_size_class);
+
+    for (int i = 0; i < ec::ec_k; i++) {
+        auto slab_start_addr = remote_slabs[i]->get_start_addr();
+        remote_splits[i] = (uint64_t)slab_start_addr + remote_offset[i] * split_size;
+        remote_split_rkeys[i] = remote_slabs[i]->rkey;
+        remote_nodes_id[i] = remote_slabs[i]->get_node_id();
+    }
+
+    for (int i = 0; i < ec::ec_k; i++) {
+        auto rc = net::tl_net_res->rcs[remote_nodes_id[i]];
+        ibv_qp *qp = rc->get_qp();
+        ibv_sge sge;
+        memset(&sge, 0, sizeof(sge));
+        sge.addr = (uintptr_t)local_obj_addr + i * split_size;
+        sge.length = split_size;
+        sge.lkey = local_object_lkey;
+
+        ibv_send_wr wr;
+        memset(&wr, 0, sizeof(wr));
+        wr.sg_list = &sge;
+        wr.num_sge = 1;
+        wr.opcode = IBV_WR_RDMA_READ;
+        wr.send_flags = IBV_SEND_SIGNALED;
+        wr.wr.rdma.remote_addr = remote_splits[i];
+        wr.wr.rdma.rkey = remote_split_rkeys[i];
+        ibv_send_wr *bad_wr = nullptr;
+        if (ibv_post_send(qp, &wr, &bad_wr)) {
+            DEBUG_PANIC("Failed to post send request");
+            return;
+        }
+    }
+
+    // 4. Poll send cq for completion
+    ibv_wc wcs[ec::ec_k];
+    memset(wcs, 0, sizeof(wcs));
+    int poll_result = 0;
+    int complete_num = 0;
+    while (complete_num < ec::ec_k) {
+        memset(wcs, 0, sizeof(wcs));
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, ec::ec_k, wcs);
+        if (poll_result < 0) {
+            DEBUG_PANIC("Failed to poll send cq");
+            return;
+        }
+        for (int i = 0; i < poll_result; i++) {
+            if (wcs[i].status != IBV_WC_SUCCESS) {
+                common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                DEBUG_PANIC("Failed to send memory request while swap in");
+            }
+            complete_num++;
+        }
+    }
+    uint64_t rma_read_content = *(uint64_t *)local_obj_addr;
+    if (rma_read_content != (uint64_t)this) {
+        common::error("Failed to read object, content: %lx, this: %lx", rma_read_content, (uint64_t)this);
+        common::error("Size class: %d", this->get_size_class());
+        RemotablePointer *rp_read_from = reinterpret_cast<RemotablePointer*>(rma_read_content);
+        // Print rp_read_from content
+        auto rp_read_from_pointer_content = rp_read_from->pointer_.load();
+        common::info("%p pointer content: %lx", rp_read_from, rp_read_from_pointer_content);
+        common::info("%p pointer content: %lx", this, this->pointer_.load());
+        DEBUG_PANIC("Failed to read object");
+    }
+
+    // 5. Set the object pointer to the local object
+    uint64_t cur_pointer_content = pointer_.load();
+    if (cur_pointer_content & present_mask) {
+        DEBUG_PANIC("Pointer should not be present now");
+    }
+    auto new_pointer_content = reinterpret_cast<uint64_t>(local_obj_addr) & address_mask;
+    new_pointer_content |= present_mask;
+    auto res = cas_pointer(cur_pointer_content, new_pointer_content);
+    if (!res) {
+        common::error("Failed to set pointer content, cur: %lx, new: %lx", cur_pointer_content, new_pointer_content);
+        DEBUG_PANIC("Failed to set pointer content");
+    }
+
+    // Clear remote slabs slots
+    for (int i = 0; i < ec::ec_m; i++) {
+        remote_slabs[i]->clear_slot(remote_offset[i]);
+        if (set_hole_on_swapping) {
+            auto stat = remote_slabs[i]->get_stat();
+            if (stat == mm::SlabStatus::REMOTE || stat == mm::SlabStatus::PARITY) {
+                if (remote_slabs[i]->is_empty()) {
+                    // auto __slab = mm::find_slab_and_remove(remote_slab_id);
+                    // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
+                    #if (RELEASE_SLAB_ON_SWAPPING)
+                        // Release the slab to page heaps
+                        mm::r_pageheaps[i]->release_slab(remote_slabs[i]);
+                    #endif
+                }
+            }
+        }
+    }
 }
 
 void RemotablePointer::fetch_remote_object_self_coding(ec::stripe_id_t stripe_id,
@@ -1631,12 +1761,20 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     } else {
                         fetch_remote_object_cross_coding(slab_id, offset, start, remote_dereference_timeout);
                     }
-                } else {
+                } else if (coding_method == mm::CodingMethod::SELF_CODING) {
                     ec::stripe_id_t stripe_id = _rp & stripe_id_mask;
                     if (is_degraded_read()) {
                         fetch_remote_object_self_coding_degraded(stripe_id, start, remote_dereference_timeout, get_failure_node_id());
                     } else {
                         fetch_remote_object_self_coding(stripe_id, start, remote_dereference_timeout);
+                    }
+                } else if (coding_method == mm::CodingMethod::SELF_CODING_ASYNC) {
+                    ec::stripe_id_t stripe_id = _rp & stripe_id_mask;
+                    int idx = get_object_slot(_rp);
+                    if (is_degraded_read()) {
+                        DEBUG_PANIC("Unimplemented degraded read for SELF_CODING_ASYNC");
+                    } else {
+                        fetch_remote_object_self_coding_with_slab_stripe(stripe_id, idx, start, remote_dereference_timeout);
                     }
                 }
                 #endif

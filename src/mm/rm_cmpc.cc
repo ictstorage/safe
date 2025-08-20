@@ -388,13 +388,13 @@ void rma_parity(Slab **parity_slabs, Slab **local_buffer, int slab_num, int read
 
 uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
     // Step 0: Lock using size_class stripe list, switch to stand-by stripe list
-    if(!ec::slab_stripe_lists_->lock_current_size_class(size_class)) {
+    if(!ec::slab_stripe_lists_cc_->lock_current_size_class(size_class)) {
         return 0; // Return 0 if failed to lock
     }
     // Batch remove all empty stripes in the current size class
     uint64_t amount_ = 0;
     std::vector<ec::SlabStripe *> empty_stripes;
-    ec::slab_stripe_lists_->batch_remove_empty_stripes(size_class, empty_stripes);
+    ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
     for (auto stripe : empty_stripes) {
         if (remote_memory_compaction_stop) {
             return amount_;
@@ -408,7 +408,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
     while (remote_memory_compaction_stop == 0) {
         // Step 1: Get compactable stripes
         ec::SlabStripe *stripes[2] = {nullptr, nullptr};
-        auto find_res = ec::slab_stripe_lists_->find_two_meshable_stripes(size_class, &stripes[0], &stripes[1]);
+        auto find_res = ec::slab_stripe_lists_cc_->find_two_meshable_stripes(size_class, &stripes[0], &stripes[1]);
         if (find_res == ec::FIND_MESHABLE_STRIPE_FAILED) {
             // No more meshable stripes, break the loop
             break;
@@ -566,7 +566,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
                 new_stripe->set_stripe_holes(i);
             }
         }
-        ec::slab_stripe_lists_->add_new_stripe(size_class, new_stripe);
+        ec::slab_stripe_lists_cc_->add_new_stripe(size_class, new_stripe);
 
         // Step 5: Release old slabs and old stripes
         for (int i = 0; i < ec::ec_m; i++) {
@@ -592,7 +592,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
     }
     DEBUG_ASSERT(buffer_num == max_buffer_slabs_, "Buffer slabs should be full after compaction");
     DEBUG_ASSERT(buffer_slabs.size() == max_buffer_slabs_, "Buffer slabs should be full after compaction");
-    ec::slab_stripe_lists_->unlock_current_size_class(size_class);
+    ec::slab_stripe_lists_cc_->unlock_current_size_class(size_class);
     return amount_;
 }
 
@@ -907,18 +907,18 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
     }
     delete stripes[1 - main_stripe]; // Release the fragment stripe
     // Add main stripe to the slab stripe list
-    ec::slab_stripe_lists_->add_new_stripe(cur_size_class, stripes[main_stripe]);
+    ec::slab_stripe_lists_cc_->add_new_stripe(cur_size_class, stripes[main_stripe]);
 }
 
 uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class) {
     // Step 0: Lock using size_class stripe list, switch to stand-by stripe list
-    if(!ec::slab_stripe_lists_->lock_current_size_class(size_class)) {
+    if(!ec::slab_stripe_lists_cc_->lock_current_size_class(size_class)) {
         return 0; // Return 0 if failed to lock
     }
     // Batch remove all empty stripes in the current size class
     uint64_t amount_ = 0;
     std::vector<ec::SlabStripe *> empty_stripes;
-    ec::slab_stripe_lists_->batch_remove_empty_stripes(size_class, empty_stripes);
+    ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
     for (auto stripe : empty_stripes) {
         if (remote_memory_compaction_stop) {
             return amount_;
@@ -932,7 +932,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
     int max_batch_num = 32;
     while (true) {
         mergeable_stripes.clear();
-        int find_num = ec::slab_stripe_lists_->batch_find_merge_able_stripes(size_class, max_batch_num, mergeable_stripes);
+        int find_num = ec::slab_stripe_lists_cc_->batch_find_merge_able_stripes(size_class, max_batch_num, mergeable_stripes);
         for (auto stripe_info : mergeable_stripes) {
             if (remote_memory_compaction_stop) {
                 return amount_;
@@ -971,7 +971,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
         }
     }
 
-    ec::slab_stripe_lists_->unlock_current_size_class(size_class);
+    ec::slab_stripe_lists_cc_->unlock_current_size_class(size_class);
     return amount_;
 }
 

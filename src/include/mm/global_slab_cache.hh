@@ -163,6 +163,10 @@ public:
         }
 
         if (got < batch_num) {
+            // if (size_class == 41) {
+                // common::error("Not enough slabs in the global slab cache, got %d, requested %d", got, batch_num);
+                // DEBUG_PANIC("Not enough slabs in the global slab cache");
+            // }
             // Return the slabs back to the list
             for (int i = 0; i < got; i++) {
                 small_object_slab_lists_[size_class].push_back(batch[i]);

@@ -19,6 +19,7 @@ void evict_config(int border_size, int min_evicting_size_class);
 enum CodingMethod {
     CROSS_CODING = 0,
     SELF_CODING = 1,
+    SELF_CODING_ASYNC = 2,
 };
 CodingMethod coding_method(int size_class);
 
@@ -39,6 +40,7 @@ public:
     }
     // far cache
     FarCache *far_cache[ec::ec_m];
+    void wait_all_reqs_complete();
 
 private:
     int evicting_one_size_class(int size_class);
@@ -48,8 +50,11 @@ private:
     int evict_cold_slabs(int min_evicting_size_class);
     void evict_non_cold_slabs(int min_evicting_size_class);
     void cross_coding(Slab **slabs, int slab_num);
-    void self_coding(Slab *slab);
-    void self_coding_async(Slab *slab);
+    void self_coding_sync(Slab *slab);
+    void self_coding_async(Slab *slab, Slab **remote_slabs, uint64_t *remote_slab_id,
+        int start_slot_idx, ec::stripe_id_t stripe_id, ec::SlabStripe *stripe);
+    void self_coding_poll_cq();
+    void self_coding_multi_slabs_async(std::vector<Slab *> &slabs);
 
     Slab **cold_slabs_batch;
     int max_batch_num;
@@ -59,6 +64,7 @@ private:
 #define BREAKDOWN_EVICTING 0
 void global_init_evicting(int thread_num, int min_evicting_size, int border_size);
 void dump_evicting_breakdown();
+void wait_all_evicting_reqs_complete();
 } // namespace mm
 
 #endif // MM_EVICTING_HH

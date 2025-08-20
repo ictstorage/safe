@@ -83,8 +83,8 @@ public:
     // | 1 bit   | 1 bit  | 1 bit | 13 bits     | 48 bits |
 
     // Remote RemotablePointer format - self-coding:
-    // | Present | Access | ...    | Stripe ID |
-    // | 1 bit   | 1 bit  | 14 bit | 48 bits   |
+    // | Present | Access | ...   | Object Slot | Stripe ID |
+    // | 1 bit   | 1 bit  | 1 bit | 13 bits     | 48 bits   |
 
     constexpr static uint64_t present_mask = (1ULL << 63);
     constexpr static uint64_t access_mask = (1ULL << 62);
@@ -207,6 +207,9 @@ private:
     void fetch_remote_object_self_coding_degraded(ec::stripe_id_t stripe_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout, int failure_node_id);
+    void fetch_remote_object_self_coding_with_slab_stripe(ec::stripe_id_t stripe_id,
+        int idx, std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout);
 #endif
 
 };

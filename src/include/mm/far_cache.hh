@@ -39,7 +39,7 @@ public:
     FarCache() = delete;
     FarCache(uint32_t size_class_num, PageHeap *pageheap,
                     // uint64_t max_cache_size_per_size_class = 256 * KiB)
-                    uint64_t max_cache_size_per_size_class = 1 * MiB)
+                    uint64_t max_cache_size_per_size_class = 1 * MiB, int async_swap_out_ = 0, std::function<void(int)> wait_all_evicting_reqs_complete_ = nullptr)
                     : size_class_num_(size_class_num),
                       ordered_slab_lists_(size_class_num),
                       batch_size_(size_class_num),
@@ -57,6 +57,8 @@ public:
         for (uint32_t i = 0; i < size_class_num; i++) {
             max_slab_num_per_size_class_.push_back(max_pages_num_per_size_class / size_map.class_to_pages(i));
         }
+        async_swap_out = async_swap_out_;
+        wait_all_evicting_reqs_complete = wait_all_evicting_reqs_complete_;
     }
     ~FarCache() {
         // Not implemented yet
@@ -67,6 +69,9 @@ public:
     Slab *allocate_slab(uint32_t size_class) {
         // if free slabs in cache empty, allocate from pageheap
         if (ordered_slab_lists_[size_class].empty()) {
+            if (async_swap_out) {
+                wait_all_evicting_reqs_complete(size_class);
+            }
             // Batch allocate slabs from pageheap
             if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
                 batch_size_[size_class]++;
@@ -156,6 +161,12 @@ private:
     std::vector<uint32_t> batch_size_;
     std::vector<int> max_slab_num_per_size_class_;
     PageHeap *pageheap_;
+    // If aync swap out is enabled
+    // Need to wait all async swap out complete before allocate a new slab
+    int async_swap_out;
+    // Funtion for waiting all async swap out complete
+    std::function<void(int)> wait_all_evicting_reqs_complete;
+
 };
 
 } // namespace mm
