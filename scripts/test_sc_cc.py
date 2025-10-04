@@ -10,6 +10,8 @@ import time
 def run_experiments(degraded=False):
     # Configuration
     object_sizes = ['512B', '1KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '96KiB', '128KiB', '256KiB']
+    object_sizes = ['8KiB', '16KiB', '32KiB', '64KiB']
+    object_sizes = ['8KiB']
     borders = ['256B', '1MiB']
     
     # Base command parts (excluding -z and --border)
@@ -17,7 +19,7 @@ def run_experiments(degraded=False):
         "numactl", "--cpunodebind=0", "--membind=0",
         "./build_release/test/swap/test_sc_and_cc",
         "-c", "1GiB", "-r", "300GiB", "-t", "26", "-g", "object",
-        "--evictor_num", "10"
+        "--evictor_num", "10", "--defrag", "--rm_cmpct_num","4" #"4"
     ]
 
     if degraded:

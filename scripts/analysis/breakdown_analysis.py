@@ -75,8 +75,8 @@ def plot_data(s_data_low, s_data_high, s_data_avg, o_data_low, o_data_high, o_da
     ax2 = fig.add_subplot(gs[1])
     
     # Define steps and colors
-    steps = ['SlabID Lookup', 'Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Pointer Set', 'Insert Global List', 'Release Resource', 'Local Dereference']
-    colors = ['#bc5090', '#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600', '#ff6e54']
+    steps = ['SlabID Lookup', 'Wait Memory Free', 'Memory Alloc', 'Data Transfer', 'Do EC', 'Pointer Set', 'Insert Global List', 'Release Resource', 'Local Dereference']
+    colors = ['#bc5090', '#ff6e54', '#bc5090', '#003f5c', '#488f31', '#7a5195', '#ffa600', '#ff6e54', '#ff6e54']
 
     # Create custom legend patches
     legend_patches = [plt.Rectangle((0,0),1,1, facecolor=color) for color in colors]

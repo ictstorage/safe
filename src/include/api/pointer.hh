@@ -110,6 +110,10 @@ public:
         return p & slab_id_mask;
     }
 
+    static inline uint64_t get_stripe_id(uint64_t p) {
+        return p & stripe_id_mask;
+    }
+
     static inline uint64_t set_hotness_byte(uint64_t p, uint8_t h) {
         DEBUG_ASSERT(h <= 0xFFULL, "Hotness byte overflow");
         uint64_t _h = h;
@@ -179,6 +183,9 @@ private:
     void fetch_remote_slab(uint64_t remote_slab_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
+    void fetch_remote_slab_degraded(uint64_t remote_slab_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, bool is_degraded, int failure_node_id);
 #endif
 
 #if (BREAKDOWN_EXP)
@@ -193,6 +200,9 @@ private:
         uint32_t remote_dereference_timeout, int failure_node_id, RemoteDereferenceBreakDown &breakdown);
     void fetch_remote_object_self_coding(ec::stripe_id_t stripe_id,
         std::chrono::high_resolution_clock::time_point start,
+    uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
+        void fetch_remote_object_self_coding_with_slab_stripe(ec::stripe_id_t stripe_id,
+        int idx, std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
 #else
     void fetch_remote_object_cross_coding(uint64_t remote_slab_id, uint32_t offset,
@@ -210,6 +220,8 @@ private:
     void fetch_remote_object_self_coding_with_slab_stripe(ec::stripe_id_t stripe_id,
         int idx, std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout);
+    void fetch_remote_object_self_coding_with_slab_stripe_degraded(ec::stripe_id_t stripe_id, int idx,
+            std::chrono::high_resolution_clock::time_point start, uint32_t remote_dereference_timeout, int failure_node_id);
 #endif
 
 };
@@ -226,6 +238,8 @@ void swap_in_init();
 #endif
 
 extern bool set_hole_on_swapping;
+extern volatile int pointer_exit_flag;
+extern int RELEASE_SLAB_ON_SWAPPING;
 
 } // namespace safe
 

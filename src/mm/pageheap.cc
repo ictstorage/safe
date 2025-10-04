@@ -93,6 +93,7 @@ Slab *PageHeap::allocate_slab(uint32_t num_pages) {
 
     free_pages_ -= num_pages;
     used_pages_ += num_pages;
+    alloc_amou += num_pages;
     if (node_id_ == -1) {
         slab->set_stat(SlabStatus::THREAD_LOCAL);
     } else {
@@ -139,6 +140,7 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
             if (slab == nullptr) {
                 used_pages_ += slab_got * num_pages;
                 free_pages_ -= slab_got * num_pages;
+                alloc_amou += slab_got * num_pages;
                 stat_check();
                 #if (BREAKDOWN_RELEASE_SLAB)
                     if (node_id_ == -1 && safe::eval == 1) {
@@ -183,6 +185,7 @@ void PageHeap::batch_allocate_small_slabs(uint32_t slab_nums, uint32_t num_pages
     }
     used_pages_ += slab_got * num_pages;
     free_pages_ -= slab_got * num_pages;
+    alloc_amou += slab_got *num_pages;
     stat_check();
     pthread_spin_unlock(&pageheap_lock);
     #if (BREAKDOWN_RELEASE_SLAB)
@@ -480,6 +483,7 @@ void PageHeap::release_slab(Slab *slab) {
     slab->set_stat(SlabStatus::FREE);
     free_pages_ += slab->get_num_pages();
     used_pages_ -= slab->get_num_pages();
+    release_amou += slab->get_num_pages();
     auto merged_slab = merge_adjacent_slabs(slab);
     if (merged_slab->get_num_pages() > max_small_slab_pages_) {
         free_large_slab_set.insert(merged_slab);

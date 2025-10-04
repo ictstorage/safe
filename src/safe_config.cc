@@ -1,8 +1,11 @@
 #include "safe_config.hh"
 #include "api/pointer.hh"
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "common/string_util.hh"
+#include "mm/evicting.hh"
 #include "mm/page.hh"
+#include "mm/thread_slab_cache.hh"
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -56,6 +59,11 @@ void SafeConfig::add_options() {
     add_option(' ', "evictor_num", "Thread number of evicting", true, 10);
     add_option(' ', "rm_cmpct_num", "Thread number of remote compacting", true, 11);
     add_option(' ', "defrag", "Do defragmentation, only used when granularity == object", false, 12);
+    add_option(' ', "td_cap", "", true, 13);
+    add_option(' ', "max_local_used", "", true, 14);
+    add_option(' ', "min_evicting_size", "", true, 15);
+    add_option(' ', "max_thread_cache_size", "", true, 16);
+    add_option(' ', "non-ft", "", false, 17);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -259,6 +267,27 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
             remote_memory_defrag = true;
             break;
         }
+        case 13: {
+            test_config.td_cap = common::parse_size(cur_arg);
+            break;
+        }
+        case 14:{
+            mm::alloc_threshold = max_local_used;
+            break;
+        }
+        case 15: {
+            min_evicting_size = std::stoi(cur_arg);
+            break;
+        }
+        case 16: {
+            max_cache_size_per_size_class = common::parse_size(cur_arg);
+            break;
+        }
+        case 17: {
+            RELEASE_SLAB_ON_SWAPPING = 1;
+            mm::if_non_ft = 1;
+            break;
+        }
         default:{
             common::error("Unknown option");
             std::exit(1);
@@ -282,10 +311,10 @@ void SafeConfig::check_options() {
         std::exit(1);
     }
 
-    if (granularity == Granularity::slab_granularity && degraded_mode) {
-        common::error("Degraded mode is not supported in slab granularity yet");
-        std::exit(1);
-    }
+    // if (granularity == Granularity::slab_granularity && degraded_mode) {
+    //     common::error("Degraded mode is not supported in slab granularity yet");
+    //     std::exit(1);
+    // }
 }
 
 } // namespace safe

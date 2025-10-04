@@ -97,13 +97,10 @@ void parse_trace_line(char *line)
         printf("Key size or value size is negative\n");
         return;
     }
-    if (key_size > 256 * 1024 || value_size > 256 * 1024) {
-        printf("Key size or value size is larger than 256K bytes\n");
-        return;
-    }
 
     if (key_size + value_size > 256 * 1024) {
         printf("Key+value size is larger than 256K bytes\n");
+        printf("%s\n", line);
         return;
     }
     if (value_size == 0) {

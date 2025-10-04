@@ -1,4 +1,5 @@
 #include "mm/thread_slab_cache.hh"
+#include "api/pointer.hh"
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
@@ -9,6 +10,8 @@
 #include <iostream>
 
 namespace mm {
+
+double alloc_threshold = 0.98;
 
 Object ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
     DEBUG_ASSERT(last_positions_[size_class].last_slab != nullptr, "No available slab");
@@ -100,25 +103,33 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class, breakdown
         uint32_t slab_need = batch_size_[size_class] - slab_nums_[size_class]; Slab *slabs[slab_need];
         std::chrono::time_point<std::chrono::high_resolution_clock> start_wait;
         memset(slabs, 0, sizeof(Slab*) * slab_need);
-        if (breakdown != nullptr) {
-            start_wait = std::chrono::high_resolution_clock::now();
-            breakdown->wait_time = 0;
-        }
-        if (pageheap_->get_node_id() == -1) {
-            // Wait for memory usage drop to 0.99 below
-            auto ratio = pageheap_->get_used_page_ratio();
-            while (ratio > 0.99) {ratio = pageheap_->get_used_page_ratio();}
-        }
-        if (breakdown != nullptr) {
-            auto end_wait = std::chrono::high_resolution_clock::now();
-            breakdown->wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(end_wait - start_wait).count();
-        }
-        pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
-        if (got == 0) {
-            if (breakdown != nullptr) {
-                breakdown->end_alloc = std::chrono::high_resolution_clock::now();
+        start_wait = std::chrono::high_resolution_clock::now();
+        while (got == 0) {
+            if (safe::pointer_exit_flag) {
+                // Exit thread
+                pthread_exit(nullptr);
             }
-            return {nullptr, 0};
+            // If got == 0, we will wait and retry
+            if (breakdown != nullptr) {
+                breakdown->wait_time = 0;
+            }
+            if (pageheap_->get_node_id() == -1) {
+                // Wait for memory usage drop to 0.99 below
+                auto ratio = pageheap_->get_used_page_ratio();
+                while (ratio > alloc_threshold) {
+                    ratio = pageheap_->get_used_page_ratio();
+                    auto cur = std::chrono::high_resolution_clock::now();
+                    // if (std::chrono::duration_cast<std::chrono::seconds>(cur - start_wait).count() > 10) {
+                    //     common::error("Wait too long for memory usage drop, current ratio: %f", ratio);
+                    //     DEBUG_PANIC("Wait too long for memory usage drop");
+                    // }
+                }
+            }
+            if (breakdown != nullptr) {
+                auto end_wait = std::chrono::high_resolution_clock::now();
+                breakdown->wait_time += std::chrono::duration_cast<std::chrono::nanoseconds>(end_wait - start_wait).count();
+            }
+            pageheap_->batch_allocate_small_slabs(slab_need, mm::size_map.class_to_pages(size_class), &got, slabs);
         }
 
         for (uint32_t i = 0; i < got; i++) {
@@ -163,7 +174,7 @@ Slab *ThreadSlabCache::allocate_slab_from_pageheap(uint32_t size_class, breakdow
     if (pageheap_->get_node_id() == -1) {
         // Wait for memory usage drop to 0.99 below
         auto ratio = pageheap_->get_used_page_ratio();
-        while (ratio > 0.99) {
+        while (ratio > alloc_threshold) {
             wait_count++;
             ratio = pageheap_->get_used_page_ratio();
         }

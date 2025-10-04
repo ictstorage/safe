@@ -34,10 +34,12 @@ std::vector<std::thread> rm_compact_threads;
 bool local_only = false;
 
 std::mutex rc_init_lock;
+uint64_t max_cache_size_per_size_class = 256 * KiB;
 
 void safe_init(int argc, char **argv) {
     config = new SafeConfig(argc, argv);
 
+    max_cache_size_per_size_class = config->max_cache_size_per_size_class;
     mm::global_slab_cache.set_min_evicting_size_class(config->min_evicting_size);
     granularity_ = config->granularity;
     if (config->remote_memory_defrag) {
@@ -81,6 +83,7 @@ void safe_init(int argc, char **argv) {
 
     global_pointer_init(test_config.thread_num);
     mm::global_init_evicting(config->evict_threads_num, config->min_evicting_size, config->border_size);
+    mm::rm_cmpc_init(config->border_size);
     mm::init_slab_map();
 
     // Start filtering threads
@@ -110,7 +113,6 @@ void safe_init(int argc, char **argv) {
 
 void safe_exit() {
     mm::Filtering::terminate();
-
     for (auto &t : filtering_threads) {
         t.join();
     }
@@ -152,6 +154,21 @@ RemotablePointer *salloc(size_t size) {
     }
     uint32_t size_class = mm::size_map.get_size_class(size);
     DEBUG_ASSERT(size_class < mm::size_map.get_size_class_num(), "Size class out of range");
+    if (size_class == 40) {
+        size_class = 41;
+    } else if (size_class == 38) {
+        size_class = 39;
+    } else if (size_class == 34) {
+        size_class = 35;
+    } else if (size_class == 49) {
+        size_class = 47;
+    } else if (size_class == 69) {
+        size_class = 70;
+    } else if (size_class == 60 || size_class == 61) {
+        size_class = 62;
+    } else if (size_class == 53) {
+        size_class = 54;
+    }
     auto start= std::chrono::system_clock::now();
     int try_count = 0;
     while(true){
@@ -187,7 +204,7 @@ void sfree(RemotablePointer *rp) {
 }
 
 void safe_mutator_register(int runtime) {
-    mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap);
+    mm::l_thread_slab_cache = new mm::ThreadSlabCache(mm::size_map.get_size_class_num(), mm::l_pageheap, max_cache_size_per_size_class);
 
     if (!local_only) {
         net::tl_net_res = new net::ThreadLocalNetResource();

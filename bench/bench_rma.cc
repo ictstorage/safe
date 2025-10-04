@@ -44,7 +44,7 @@ pthread_barrier_t barrier;
 
 std::atomic<uint64_t> write_count{0};
 std::chrono::time_point<std::chrono::system_clock> start_time;
-int async = 1; // 0: sync write, 1: async write
+int async = 0; // 0: sync, 1: async
 
 void test_func(int tid, int threads_num, int obj_size) {
     pthread_barrier_wait(&barrier);
@@ -56,7 +56,7 @@ void test_func(int tid, int threads_num, int obj_size) {
 
     int obj_nums = ((4 * GiB) / obj_size) / threads_num;
 
-    // Allocate 1024 objects, and do rma write one by one
+    // Allocate 1024 objects, and do rma one by one
     struct obj {
         int size;
         void *data;
@@ -92,11 +92,9 @@ void test_func(int tid, int threads_num, int obj_size) {
     pthread_barrier_wait(&barrier);
     int onflight = 0;
     for (int i = 0; i < 2000000000; i++) {
-        // Write to local objects
         auto l_obj = l_objs[i % l_objs.size()];
         auto r_obj = r_objs[i % r_objs.size()];
 
-        // Write data to local object
         memset(l_obj.data, 0, l_obj.size);
 
         auto qp = net::tl_net_res->rcs[r_obj.node_id]->get_qp();
@@ -110,7 +108,8 @@ void test_func(int tid, int threads_num, int obj_size) {
         memset(&wr, 0, sizeof(wr));
         wr.sg_list = &sge;
         wr.num_sge = 1;
-        wr.opcode = IBV_WR_RDMA_WRITE;
+        // wr.opcode = IBV_WR_RDMA_WRITE;
+        wr.opcode = IBV_WR_RDMA_READ;
         wr.send_flags = IBV_SEND_SIGNALED;
         wr.wr.rdma.remote_addr = (uint64_t)r_obj.data;
         wr.wr.rdma.rkey = r_obj.key;
@@ -159,6 +158,9 @@ void test_func(int tid, int threads_num, int obj_size) {
             } while (poll_result == 0 || wc.status != IBV_WC_SUCCESS);
             write_count += 1;
         }
+        if (exit_flag) {
+            break;
+        }
     }
 
     pthread_barrier_wait(&barrier);
@@ -206,7 +208,7 @@ int main(int argc, char **argv) {
         auto duration = std::chrono::duration_cast<std::chrono::seconds>(cur_time - start_time).count();
         if (duration >= 30) {
             write_amout = write_count.load();
-            common::info("Write amount: %lu, Throughput: %.2f MB/s",
+            common::info("Read/Write amount: %lu, Throughput: %.2f MB/s",
                          write_amout,
                          (write_amout * obj_size) / (1024.0 * 1024.0 * duration));
             break;
@@ -214,6 +216,7 @@ int main(int argc, char **argv) {
         usleep(100000); // Sleep for 100ms
     }
 
+    exit_flag = 1;
 
     // Wait for all threads to finish
     for (int i = 0; i < threads_num; i++) {

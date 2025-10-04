@@ -25,6 +25,8 @@ struct PageHeapStat {
     uint64_t used_pages;
     uint64_t mmapped_pages;
     uint64_t max_pages_usage;
+    uint64_t released_amout = 0;
+    uint64_t allocate_amount = 0;
 };
 
 #define BREAKDOWN_RELEASE_SLAB 0
@@ -50,6 +52,7 @@ public:
                 free_small_slab_nums.push_back(0);
             }
             free_large_slab_set.clear();
+            release_amou.store(0);
         }
     ~PageHeap() {
         // pthread_spin_destroy(&pageheap_lock);
@@ -111,6 +114,8 @@ public:
         stat.used_pages = used_pages_.load();
         stat.mmapped_pages = mmapped_pages_;
         stat.max_pages_usage = max_pages_usage_;
+        stat.allocate_amount = alloc_amou.load();
+        stat.released_amout = release_amou.load();
         pthread_spin_unlock(&pageheap_lock);
         return stat;
     }
@@ -138,6 +143,9 @@ private:
     std::vector<int> free_small_slab_nums;
     std::atomic<uint64_t> free_pages_; // pages available for slab allocation
     std::atomic<uint64_t> used_pages_;
+    std::atomic<uint64_t> release_amou;
+    std::atomic<uint64_t> alloc_amou;
+
     uint64_t mmapped_pages_; // pages mmapped from system
     std::set<Slab *, SlabComparatorWithSize> free_large_slab_set;
     int free_large_slab_num;

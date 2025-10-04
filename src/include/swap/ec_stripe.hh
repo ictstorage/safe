@@ -137,6 +137,9 @@ using stripe_id_t = uint64_t;
 
 constexpr uint8_t stripe_holes_mask = (1 << ec_k) - 1;
 
+uint64_t get_add_stripe_amount();
+uint64_t get_remove_stripe_amount();
+
 // Every stripe has ec_k + ec_p slabs
 // Used for cross-coding
 class SlabStripe {
@@ -325,6 +328,7 @@ public:
         uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount) = 0;
 };
 
+extern std::atomic<uint64_t>debug_stripe_data_amout;
 extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_cc_; // Cross-coding stripe lists
 extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_sc_; // Self-coding stripe lists
 

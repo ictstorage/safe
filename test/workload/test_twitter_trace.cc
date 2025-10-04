@@ -481,7 +481,7 @@ int main(int argc, char **argv) {
             common::info ("Duration: %ld ms", duration.count());
             common::info("Dereference throughput: %f kops", throughput);
             mm::l_pageheap->print_breakdown();
-            if (duration.count() > 60 * 1000) { // 2 minutes
+            if (duration.count() > 30 * 1000) { // 2 minutes
                 final_throughput = throughput;
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();

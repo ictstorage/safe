@@ -26,6 +26,13 @@ extern PageHeap *l_pageheap;
 extern std::vector<PageHeap *> r_pageheaps;
 extern thread_local ThreadSlabCache *l_thread_slab_cache;
 
+uint64_t debug_get_evict_alloc_num();
+uint64_t debug_get_evict_slab_num();
+uint64_t debug_get_evict_release_slab_num();
+uint64_t debug_get_remove_slab_num();
+uint64_t get_evict_amount();
+uint64_t get_evict_time();
+
 // Add new slab to slabid_to_slab_map
 void add_slab_to_map(uint64_t slab_id, Slab *slab);
 // Find slab by slab_id and remove it from slabid_to_slab_map
@@ -43,6 +50,7 @@ inline void report_memory_statistics() {
     std::vector<int> r_used_ratio;
     uint64_t parity_pages_num_ = 0;
     uint64_t data_pages_num_ = 0;
+    uint64_t alloced = 0, released = 0;
     for (auto &pageheap : r_pageheaps) {
         auto _r = pageheap->get_pageheap_stat();
         r_mmaped += _r.mmapped_pages;
@@ -53,7 +61,12 @@ inline void report_memory_statistics() {
         } else {
             data_pages_num_ += _r.used_pages;
         }
+        alloced += _r.allocate_amount;
+        released += _r.released_amout;
     }
+
+    auto l_stat = l_pageheap->get_pageheap_stat();
+    auto l_release_pages_num = l_stat.released_amout;
 
     auto g_stat = global_slab_cache.report_statistics();
     auto hot = g_stat.hot_slabs_count;
@@ -76,6 +89,14 @@ inline void report_memory_statistics() {
     common::info("Local Ratio: %f", (double)(l_used) / (l_used + data_pages_num_));
     common::info("Hot: %ld, Local Cold: %ld, Unfiltered: %ld, Other: %ld", hot, cold, unfiltered, other);
     common::info("Hot/Cold: %f", (double)(hot + other + unfiltered) / (cold + data_pages_num_));
+    // for debug
+    // common::info("Stripes page amout : %lu", ec::debug_stripe_data_amout.load());
+    // common::info("Alloc : %d, Release: %d", alloced, released);
+    // common::info("[RM_CMPT]GC: %lu", debug_get_remote_memory_gc());
+    // common::info("[EVICT]Alloc: %lu", debug_get_evict_alloc_num());
+    // common::info("[STRIPE]Add stripe page amount : %lu, remove %lu", ec::get_add_stripe_amount(), ec::get_remove_stripe_amount());
+    common::info("Remove: %lu, Evict: %lu, Release: %lu", debug_get_remove_slab_num(), debug_get_evict_slab_num(), debug_get_evict_release_slab_num());
+    common::info("Released in PH %lu", l_release_pages_num);
     common::info("==================================================================");
 }
 
@@ -94,7 +115,14 @@ static inline void statistics_remote_usage_lists() {
         uint64_t frag_amount_ = 0;
         uint64_t unreleased_amount_ = 0;
         uint64_t parity_amount_ = 0;
-        ec::slab_stripe_lists_cc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
+        // Judge if this size class is self-coding
+        // TODO: make this decision based on the actual coding method used
+        if (true) {
+            auto split_size_class = mm::size_map.get_size_class(mm::size_map.class_to_size(i) / ec::ec_k);
+            ec::slab_stripe_lists_sc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
+        } else {
+            ec::slab_stripe_lists_cc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
+        }
         if (data_amount_ == 0 && holes_amount_ == 0 && frag_amount_ == 0 && unreleased_amount_ == 0) {
             continue; // Skip empty size classes
         }

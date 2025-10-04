@@ -24,6 +24,7 @@ public:
     int thread_num  = 1;
     std::string trace_file_name = "";
     int obj_size = 0; // Used for equal object size tests
+    uint64_t td_cap = 350 * MiB;
 };
 
 extern TestConfig test_config;
@@ -44,6 +45,8 @@ public:
 
     // Least pages mmapped one time.
     uint32_t least_mmap_pages = 16 * MiB / mm::page_size_;
+
+    uint64_t max_cache_size_per_size_class = 256 * KiB;
     //===================================================================
 
     // Filtering
@@ -57,7 +60,7 @@ public:
     // Evicting
     //===================================================================
     int evict_threads_num = 4;
-    int min_evicting_size = 512;
+    int min_evicting_size = 256;
     int border_size = INT_MAX;
     //===================================================================
 
@@ -82,6 +85,7 @@ public:
     uint64_t least_register_mem_size = 1 * GiB;
     //===================================================================
 
+    double max_local_used = 0.98;
 
     bool local_only = false;
 

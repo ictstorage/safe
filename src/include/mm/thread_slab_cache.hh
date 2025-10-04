@@ -104,6 +104,7 @@ private:
 
     Slab *allocate_slab_from_pageheap(uint32_t size_class, breakdown_memory_alloc *breakdown = nullptr);
 };
+extern double alloc_threshold;
 
 } // namespace mm
 

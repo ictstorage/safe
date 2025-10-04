@@ -82,7 +82,7 @@ void alloc_thread(int td_n) {
         }
 
         // Insert the stripe into the stripe list
-        ec::slab_stripe_lists_->add_new_stripe(size_class, stripe);
+        ec::slab_stripe_lists_cc_->add_new_stripe(size_class, stripe);
 
         // Add slabs to the test slab list
         for (int i = 0; i < ec::ec_k; ++i) {
@@ -143,7 +143,7 @@ int main() {
             return -1;
         }
     }
-    ec::slab_stripe_lists_ = std::make_unique<ec::SlabStripeListsLock>(mm::size_map.get_size_class_num());
+    ec::slab_stripe_lists_cc_ = std::make_unique<ec::SlabStripeListsLock>(mm::size_map.get_size_class_num());
 
     for (int i = 0; i < ALLOCER_NUM; ++i) {
         std::thread(alloc_thread, i).detach();

@@ -9,13 +9,14 @@ import time
 
 def run_experiments(degraded=False):
     # Configuration
-    object_sizes = ['128B', '256B', '512B', '1KiB', '4KiB', '8KiB', '16KiB']
-    thread_nums = ['1', '2', '4', '8', '12', '16', '24']
+    object_sizes = ['512B', '1KiB', '2KiB', '3KiB', '4KiB', '6KiB', '8KiB']
+    # thread_nums = ['1', '2', '4', '8', '12', '16', '24']
+    thread_nums = ['32']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
-        "./build_release/test/bench/bench_rma",
+        "./build_release/bench/bench_rma",
         "-c", "1GiB", "-r", "300GiB", "-g", "object",
     ]
 
@@ -78,7 +79,7 @@ def run_experiments(degraded=False):
                 throughput = None
                 for line in process.stdout.splitlines():
                     # Search if the line contains word "FINAL" and "throughput"
-                    if "[FINAL]" in line and "Throughput" in line:
+                    if "Throughput" in line:
                         # Extract the throughput value splitting by spaces
                         # and taking the last part
                         throughput_value_str = line.split()[-2]

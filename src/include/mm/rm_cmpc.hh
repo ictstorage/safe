@@ -14,6 +14,7 @@ Remote Memory Compaction (rm_cmpc.hh)
 namespace mm {
 // Function to get the amount of remote memory compaction
 uint64_t get_remote_memory_compaction_amount();
+uint64_t debug_get_remote_memory_gc();
 struct CalcDeltaContext;
 
 class RemoteMemoryCompaction {
@@ -35,6 +36,7 @@ private:
     void calc_delta_local(Slab *valid_slab, Slab *hole_slab, void *delata_buffer);
     // void slab_defrag_baseline(int size_class, int slab_num, std::unique_ptr<std::vector<Slab *>> &slabs);
     void merge_two_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2);
+    void merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2);
     uint64_t remote_memory_compact_and_defrag(int size_class);
     std::vector<PageHeap *> remote_pageheaps_;
     // Local buffer for XOR calculation and Parity  calculation
@@ -86,6 +88,8 @@ struct CalcDeltaContext {
     DeltaBufferOnDataNode remote_delta_buffer[ec::ec_p];
     DeltaBufferOnParityNode remote_parity_buffer[ec::ec_p];
 };
+
+void rm_cmpc_init(int border_size);
 
 } // namespace mm
 #endif // MM_RM_CMP_HH

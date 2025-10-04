@@ -13,6 +13,7 @@
 #include "mn/mn_runtime.hh"
 #include "net/net_resource.hh"
 #include "swap/ec_stripe.hh"
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -27,13 +28,39 @@ namespace mm {
 /* Global variables */
 volatile int remote_memory_compaction_stop = 0; // Flag to stop remote memory compaction thread
 std::atomic<uint64_t> remote_memory_compaction_amount{0};
+std::atomic<uint64_t> debug_remote_memory_gc{0};
 uint64_t get_remote_memory_compaction_amount() {
     return remote_memory_compaction_amount.load();
+}
+uint64_t debug_get_remote_memory_gc() {
+    return debug_remote_memory_gc.load();
 }
 
 /* Thread local variables */
 thread_local RemoteMemoryCompaction *remote_memory_compaction_instance = nullptr;
 thread_local int buffer_num = 0; // for debugging, to track buffer usage
+
+int cmpt_border_size_class_ = 1000;
+void set_border_size_class(int border_size) {
+    auto largest_size_class = size_map.get_size_class_num() - 1;
+    auto largest_size = size_map.class_to_size(largest_size_class);
+    if (border_size > largest_size) {
+        cmpt_border_size_class_ = largest_size_class + 1;
+    } else {
+        cmpt_border_size_class_ = size_map.get_size_class(border_size);
+    }
+}
+static inline int coding_method(int size_class) {
+    if (size_class < cmpt_border_size_class_) {
+        return 1;
+    }
+    // return CodingMethod::SELF_CODING;
+    return 0;
+}
+
+void rm_cmpc_init(int border_size) {
+    set_border_size_class(border_size);
+}
 
 
 RemoteMemoryCompaction::RemoteMemoryCompaction(PageHeap **remote_pageheaps) {
@@ -72,7 +99,7 @@ void RemoteMemoryCompaction::remote_memory_compaction_execute(PageHeap **remote_
     remote_memory_compaction_instance = new RemoteMemoryCompaction(remote_pageheaps);
     remote_memory_compaction_instance->defrag_ = defrag;
     int size_class_num = mm::size_map.get_size_class_num();
-    while (true) {
+    while (remote_memory_compaction_stop == 0) {
         uint64_t amount_ = 0;
         for (int i = 0; i < size_class_num; i++) {
             if (remote_memory_compaction_stop) {
@@ -629,6 +656,316 @@ void send_rma_req(int read_or_write, Slab *local_slab, Slab *remote_slab, uint32
     }
 }
 
+void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2) {
+    // common::info("Start merging two stripes, stripe1: %lu, stripe2: %lu", stripe1->get_stripe_id(), stripe2->get_stripe_id());
+    int main_stripe = 0;
+    ec::SlabStripe *stripes[2] = {stripe1, stripe2};
+    int stripe_available_slot_num[2] = {0, 0};
+    int available_slot_num[2][ec::ec_k]; // Available slot number for each slab in each stripe
+    auto cur_size_class = stripe1->get_slab(0)->get_size_class();
+    auto slab_len = stripe1->get_slab(0)->get_num_pages() * mm::page_size_;
+    uint64_t new_stripe_id;
+    uint64_t old_stripe_id;
+    for (int i = 0; i < ec::ec_k; i++) {
+        auto slab1 = stripe1->get_slab(i);
+        auto slab2 = stripe2->get_slab(i);
+        DEBUG_ASSERT(slab1 != nullptr && slab2 != nullptr, "Slab should not be null");
+        // Get available slot number
+        auto frag1 = slab1->get_available_slot_num();
+        auto frag2 = slab2->get_available_slot_num();
+        stripe_available_slot_num[0] += frag1;
+        stripe_available_slot_num[1] += frag2;
+        available_slot_num[0][i] = frag1;
+        available_slot_num[1][i] = frag2;
+    }
+
+    if (stripe_available_slot_num[0] < stripe_available_slot_num[1]) {
+        main_stripe = 0;
+        new_stripe_id = stripe1->get_stripe_id();
+        old_stripe_id = stripe2->get_stripe_id();
+    } else {
+        main_stripe = 1;
+        new_stripe_id = stripe2->get_stripe_id();
+        old_stripe_id = stripe1->get_stripe_id();
+    }
+
+    // Step 1: Read main slabs and fragment slabs to local buffer
+    // If empty slab, just skip it
+    int rma_count = 0;
+    Slab *main_slab_buffer[ec::ec_k];
+    Slab *frag_slab_buffer[ec::ec_k];
+    Slab *parity_slab_buffer[ec::ec_p];
+    int slot_num = mm::size_map.get_object_num_per_slab(cur_size_class);
+    for (int i = 0; i < ec::ec_k; i++) {
+        if (available_slot_num[1 - main_stripe][i] == slot_num) {
+            // This slab is empty, skip it
+            main_slab_buffer[i] = nullptr;
+            frag_slab_buffer[i] = nullptr;
+            continue;
+        }
+        DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
+        main_slab_buffer[i] = buffer_slabs.front(); // Get a buffer slab for main slab
+        buffer_slabs.pop();
+        buffer_num--;
+        frag_slab_buffer[i] = buffer_slabs.front(); // Get a buffer slab for main slab
+        buffer_slabs.pop();
+        buffer_num--;
+        send_rma_req(0, main_slab_buffer[i], stripes[main_stripe]->get_slab(i), slab_len); // Read main slab to local buffer
+        send_rma_req(0, frag_slab_buffer[i], stripes[1 - main_stripe]->get_slab(i), slab_len); // Read fragment slab to local buffer
+        rma_count += 2; // Two slabs read
+    }
+
+    for (int i = 0; i < ec::ec_p; i ++) {
+        DEBUG_ASSERT(!buffer_slabs.empty(), "Buffer slabs should not be empty");
+        parity_slab_buffer[i] = buffer_slabs.front(); // Get a buffer slab for parity slab
+        buffer_slabs.pop();
+        buffer_num--;
+        send_rma_req(0, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Read parity slab to local buffer
+        rma_count++; // One parity slab read
+    }
+
+    // Step 2: Poll send cq for completion
+    ibv_wc wcs[rma_count];
+    int poll_result = 0;
+    int complete_num = 0;
+    while (complete_num < rma_count) {
+        memset(wcs, 0, sizeof(wcs));
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, rma_count, wcs);
+        if (poll_result < 0) {
+            common::error("Failed to poll send cq");
+            DEBUG_PANIC("Failed to poll send cq");
+            return;
+        }
+        for (int i = 0; i < poll_result; i++) {
+            if (wcs[i].status != IBV_WC_SUCCESS) {
+                common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                exit(1);
+            }
+            complete_num += 1;
+        }
+    }
+
+    // Step 3: Merge fragment slabs into main slabs
+    struct ObjectMoved {
+        safe::RemotablePointer *rp;
+        Slab *slab[ec::ec_m]; // Slab of the object in slab1
+        int slot_id = -1; // Slot ID of the object in slab1
+        // For debugging
+        uint64_t old_stripe_id;
+        uint64_t old_addr = 0;
+        uint64_t write_addr = 0;
+    };
+    std::vector<ObjectMoved> objs; // Store the remote pointers for later use
+    objs.clear();
+
+    for (int i = 0; i < ec::ec_k; i++) {
+        if (available_slot_num[1 - main_stripe][i] == slot_num) {
+            // This slab is empty, skip it
+            continue;
+        }
+        DEBUG_ASSERT(main_slab_buffer[i] != nullptr && frag_slab_buffer[i] != nullptr, "Main slab and fragment slab should not be null");
+        int object_size_class = cur_size_class;
+        int object_size = mm::size_map.class_to_size(object_size_class);
+        Slab *cur_main_slab = stripes[main_stripe]->get_slab(i);
+        Slab *cur_frag_slab = stripes[1 - main_stripe]->get_slab(i);
+        // common::info("Merging slabs, main slab: %lu, fragment slab: %lu, slot num: %d",
+                    // cur_main_slab->get_slab_id(), cur_frag_slab->get_slab_id(), slot_num);
+        int idx_1 = 0, idx_2 = 0;
+        while (idx_2 < slot_num) {
+            if (idx_1 >= slot_num) {
+                // If idx_1 exceeds slot_num, it means we have moved all objects from slab1
+                // Move to next slot in slab2
+                DEBUG_ASSERT(cur_frag_slab->test_slot(idx_2) == 0, "Slot should be empty in fragment slab");
+                idx_2++;
+                continue;
+            }
+
+            if (cur_main_slab->test_slot(idx_1)) {
+                // This slot is occupied in slab1, move to next slot
+                idx_1 ++;
+            } else if (!cur_frag_slab->test_slot(idx_2)) {
+                // This slot is empty in both slabs, move to next slot
+                idx_2 ++;
+            } else {
+                // This slot is occupied in slab2, move the object to slab1
+                auto obj_addr_1 = static_cast<char *>(main_slab_buffer[i]->get_start_addr()) + idx_1 * object_size;
+                auto obj_addr_2 = static_cast<char *>(frag_slab_buffer[i]->get_start_addr()) + idx_2 * object_size;
+                // Calculate xor
+                // Record the object RemotablePointer
+                auto remote_ptr = *reinterpret_cast<uint64_t*>(obj_addr_2);
+                auto old_remote_ptr = *reinterpret_cast<uint64_t*>(obj_addr_1);
+                if (remote_ptr == 0) {
+                    // This object is empty, skip it
+                    idx_2++;
+                    continue;
+                }
+                DEBUG_ASSERT(idx_1 < slot_num, "Index out of bounds for main slab");
+                //debug
+                auto obj_remote_addr_1 = static_cast<char *>((stripes[main_stripe]->get_slab(i)->get_start_addr())) + idx_1 * object_size;
+                auto obj_remote_addr_2 = static_cast<char *>((stripes[1 - main_stripe]->get_slab(i)->get_start_addr())) + idx_2 * object_size;
+                auto slab_id_from_pointer = ((safe::RemotablePointer *)remote_ptr)->load_pointer();
+                slab_id_from_pointer = safe::RemotablePointer::get_slab_id(slab_id_from_pointer);
+                if (slab_id_from_pointer != cur_frag_slab->get_slab_id()) {
+                    // common::info("[1]Old slab ID mismatch, expected: %lu, got: %lu", cur_frag_slab->get_slab_id(), slab_id_from_pointer);
+                }
+                if (i == 0) {
+                    ObjectMoved obj_moved;
+                    obj_moved.rp = reinterpret_cast<safe::RemotablePointer *>(remote_ptr);
+                    for (int j = 0; j < ec::ec_m; j++) {
+                        obj_moved.slab[j] = stripes[main_stripe]->get_slab(j);
+                    }
+                    obj_moved.slot_id = idx_1; // Slot ID in main slab
+                    obj_moved.old_stripe_id= old_stripe_id;
+                    obj_moved.old_addr = (uint64_t)obj_remote_addr_2;
+                    obj_moved.write_addr = (uint64_t)obj_remote_addr_1;
+                    objs.push_back(obj_moved);
+                }
+                // Copy the object data from slab2 to slab1
+                memcpy(obj_addr_1, obj_addr_2, object_size);
+                uint64_t d_first_word = *(uint64_t *)obj_addr_1;
+                DEBUG_ASSERT(d_first_word == remote_ptr, "First word should be a pointer");
+                // common::info("%lx -> %lx, copy from %lx to %lx", old_remote_ptr, remote_ptr,obj_remote_addr_2, obj_remote_addr_1);
+                idx_1++;
+                idx_2++;
+            }
+        }
+    }
+
+    // Step 4: Write main slabs and parity back to remote
+    rma_count = 0;
+    for (int i = 0; i < ec::ec_k; i++) {
+        if (main_slab_buffer[i] == nullptr || frag_slab_buffer[i] == nullptr) {
+            continue; // Skip empty slabs
+        }
+        send_rma_req(1, main_slab_buffer[i], stripes[main_stripe]->get_slab(i), slab_len); // Write main slab back to remote
+        rma_count++;
+    }
+
+    for (int i = 0; i < ec::ec_p; i++) {
+        send_rma_req(1, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Write parity slab back to remote
+        rma_count++;
+    }
+
+    // Poll send cq for completion
+    complete_num = 0;
+    while (complete_num < rma_count) {
+        memset(wcs, 0, sizeof(wcs));
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, rma_count, wcs);
+        if (poll_result < 0) {
+            common::error("Failed to poll send cq");
+            DEBUG_PANIC("Failed to poll send cq");
+            return;
+        }
+        for (int i = 0; i < poll_result; i++) {
+            if (wcs[i].status != IBV_WC_SUCCESS) {
+                common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                exit(1);
+            }
+            complete_num += 1;
+        }
+    }
+
+    // Release buffers
+    for (int i = 0; i < ec::ec_k; i++) {
+        if (main_slab_buffer[i] != nullptr) {
+            buffer_slabs.push(main_slab_buffer[i]);
+            buffer_num++;
+        }
+        if (frag_slab_buffer[i] != nullptr) {
+            buffer_slabs.push(frag_slab_buffer[i]);
+            buffer_num++;
+        }
+    }
+
+    for (int i = 0; i < ec::ec_p; i++) {
+        if (parity_slab_buffer[i] != nullptr) {
+            buffer_slabs.push(parity_slab_buffer[i]);
+            buffer_num++;
+        }
+    }
+    // Step 5: Update Remotable Pointers
+    for (auto &obj : objs) {
+        // Mark slot before updating the pointer
+        for (int i = 0; i < ec::ec_m; i++) {
+            auto slab = obj.slab[i];
+            DEBUG_ASSERT(slab != nullptr, "Slab should not be null");
+            slab->mark_slot(obj.slot_id); // Mark the slot as used
+        }
+
+        auto rp = obj.rp;
+        DEBUG_ASSERT(rp != nullptr, "RemotablePointer should not be null");
+        auto content = rp->load_pointer();
+        // Check if object still in old position by checking the slab id
+        if (content & safe::RemotablePointer::present_mask) {
+            // Set slot clear
+            for (int i = 0; i < ec::ec_m; i++) {
+                auto slab = obj.slab[i];
+                DEBUG_ASSERT(slab != nullptr, "Slab should not be null");
+                slab->clear_slot(obj.slot_id);
+            }
+            continue; // Skip if the pointer is already present
+        }
+
+        if (content & safe::RemotablePointer::access_mask) {
+            // Wait this A bit set 0
+            while (remote_memory_compaction_stop == 0) {
+                content = rp->load_pointer();
+                if (!(content & safe::RemotablePointer::access_mask)) {
+                    break;
+                }
+            }
+            // Set slot clear
+            continue;
+        }
+
+        auto old_id__ = safe::RemotablePointer::get_stripe_id(content);
+        if (old_id__ != obj.old_stripe_id) {
+            // common::info("[2]Old slab ID mismatch, expected: %lu, got: %lu", obj.old_slab_id, old_slab_id);
+            // common::info("pointer: %lx", content);
+            // common::info("slot id %d", obj.slot_id);
+            // DEBUG_PANIC("Old slab ID mismatch");
+            // Set slot clear
+            for (int i = 0; i < ec::ec_m; i++) {
+                auto slab = obj.slab[i];
+                DEBUG_ASSERT(slab != nullptr, "Slab should not be null");
+                slab->clear_slot(obj.slot_id);
+            }
+            continue; // Skip if the slab ID does not match
+        }
+        // Cas the pointer to the new slab
+        uint64_t new_content = 0;
+        new_content = safe::RemotablePointer::set_stripe_id(new_content, new_stripe_id);
+        new_content = safe::RemotablePointer::set_object_slot(new_content, obj.slot_id);
+        auto res = rp->cas_pointer(content, new_content);
+        if (!res) {
+            // Set slot clear
+            for (int i = 0; i < ec::ec_m; i++) {
+                auto slab = obj.slab[i];
+                DEBUG_ASSERT(slab != nullptr, "Slab should not be null");
+                slab->clear_slot(obj.slot_id);
+            }
+            common::info("Pointer: %lx cas failed, %lx -> %lx", rp, content, new_content);
+            continue;
+        } else {
+            // common::info("Pointer: %lx cas success, %lx -> %lx", rp, content, new_content);
+        }
+    }
+
+    // Step 6: Release old slabs and old stripes
+    for (int i = 0; i < ec::ec_m; i++) {
+        auto slab = stripes[1 - main_stripe]->get_slab(i);
+        DEBUG_ASSERT(slab != nullptr, "Slab should not be null");
+        if (i < ec::ec_k) {
+            // common::info("Release Slab: %lu", slab->get_slab_id());
+        }
+        remote_pageheaps_[slab->get_node_id()]->release_slab(slab);
+    }
+    // common::info("Delete stripe: %lu", stripes[1 - main_stripe]->get_stripe_id());
+    // delete stripes[1 - main_stripe]; // Release the fragment stripe
+    // Add main stripe to the slab stripe list
+    ec::slab_stripe_lists_sc_->add_new_stripe(cur_size_class, stripes[main_stripe]);
+}
+
 void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2) {
     int main_stripe = 0;
     ec::SlabStripe *stripes[2] = {stripe1, stripe2};
@@ -905,34 +1242,61 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
         }
         remote_pageheaps_[slab->get_node_id()]->release_slab(slab);
     }
-    delete stripes[1 - main_stripe]; // Release the fragment stripe
+    // delete stripes[1 - main_stripe]; // Release the fragment stripe
     // Add main stripe to the slab stripe list
     ec::slab_stripe_lists_cc_->add_new_stripe(cur_size_class, stripes[main_stripe]);
 }
 
 uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class) {
+    int coding_method_ = coding_method(size_class); // 0 for self-coding, 1 for cross-coding
+    int split_size_class = mm::size_map.get_size_class(mm::size_map.class_to_size(size_class) / ec::ec_k);
     // Step 0: Lock using size_class stripe list, switch to stand-by stripe list
-    if(!ec::slab_stripe_lists_cc_->lock_current_size_class(size_class)) {
-        return 0; // Return 0 if failed to lock
+    if (coding_method_ == 0) {
+        if (!ec::slab_stripe_lists_sc_->lock_current_size_class(split_size_class)) {
+            return 0; // Return 0 if failed to lock
+        }
+    } else {
+        if(!ec::slab_stripe_lists_cc_->lock_current_size_class(size_class)) {
+            return 0; // Return 0 if failed to lock
+        }
     }
     // Batch remove all empty stripes in the current size class
     uint64_t amount_ = 0;
     std::vector<ec::SlabStripe *> empty_stripes;
-    ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
+    int empty_stripe_num = 0;
+    if (coding_method_ == 0) {
+        ec::slab_stripe_lists_sc_->batch_remove_empty_stripes(split_size_class, empty_stripes);
+    } else {
+        ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
+    }
+    empty_stripe_num = empty_stripes.size();
     for (auto stripe : empty_stripes) {
         if (remote_memory_compaction_stop) {
             return amount_;
         }
         DEBUG_ASSERT(stripe != nullptr, "Stripe should not be null");
+        // common::info("Release empty stripe 1: %lu", stripe->get_stripe_id());
         release_stripe_directly(stripe);
-        amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+        if (coding_method_ == 0) {
+            amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+            // debug_remote_memory_gc += mm::size_map.class_to_pages(split_size_class) * ec::ec_m;
+            debug_remote_memory_gc += 1;
+        } else {
+            amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+        }
     }
 
     std::vector<ec::FIND_MERGE_ABLE_STRIPE_RESULT_INFO> mergeable_stripes;
     int max_batch_num = 32;
     while (true) {
         mergeable_stripes.clear();
-        int find_num = ec::slab_stripe_lists_cc_->batch_find_merge_able_stripes(size_class, max_batch_num, mergeable_stripes);
+        int find_num = 0;
+        if (coding_method_ == 0) {
+            // break;
+            find_num = ec::slab_stripe_lists_sc_->batch_find_merge_able_stripes(split_size_class, max_batch_num, mergeable_stripes);
+        } else {
+            find_num = ec::slab_stripe_lists_cc_->batch_find_merge_able_stripes(size_class, max_batch_num, mergeable_stripes);
+        }
         for (auto stripe_info : mergeable_stripes) {
             if (remote_memory_compaction_stop) {
                 return amount_;
@@ -940,22 +1304,43 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
             if (stripe_info.result == ec::FIND_EMPTY_STRIPE) {
                 // Release the empty stripe directly
                 if (stripe_info.stripe1 != nullptr) {
+                    // common::info("Release empty stripe 2: %lu", stripe_info.stripe1->get_stripe_id());
                     release_stripe_directly(stripe_info.stripe1);
-                    amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
-                    remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                    if (coding_method_ == 0) {
+                        amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                        remote_memory_compaction_amount += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                    } else {
+                        amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                        remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                    }
                 }
                 if (stripe_info.stripe2 != nullptr) {
+                    // common::info("Release empty stripe 3: %lu", stripe_info.stripe2->get_stripe_id());
                     release_stripe_directly(stripe_info.stripe2);
-                    amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
-                    remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                    if (coding_method_ == 0) {
+                        amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                        remote_memory_compaction_amount += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                    } else {
+                        amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                        remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                    }
                 }
-                continue;
+                // continue;
             } else if (stripe_info.result == ec::FIND_MESHABLE_STRIPE_SUCCESS) {
                 // Merge Two stripes with copy-mechanism
                 DEBUG_ASSERT(stripe_info.stripe1 != nullptr && stripe_info.stripe2 != nullptr, "Null stripe found");
-                merge_two_stripe_copy_way(stripe_info.stripe1, stripe_info.stripe2);
-                amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
-                remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                if (coding_method_ == 0) {
+                    merge_two_sc_stripe_copy_way(stripe_info.stripe1, stripe_info.stripe2);
+                } else {
+                    merge_two_stripe_copy_way(stripe_info.stripe1, stripe_info.stripe2);
+                }
+                if (coding_method_ == 0) {
+                    amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                    remote_memory_compaction_amount += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                } else {
+                    amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                    remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                }
             } else {
                 common::error("Find mergeable stripes failed, result: %d", stripe_info.result);
             }
@@ -971,7 +1356,11 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
         }
     }
 
-    ec::slab_stripe_lists_cc_->unlock_current_size_class(size_class);
+    if (coding_method_ == 0) {
+        ec::slab_stripe_lists_sc_->unlock_current_size_class(split_size_class);
+    } else {
+        ec::slab_stripe_lists_cc_->unlock_current_size_class(size_class);
+    }
     return amount_;
 }
 

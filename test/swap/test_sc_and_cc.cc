@@ -130,6 +130,7 @@ int main(int argc, char **argv) {
                 common::info("[FINAL] Throughput: %f kops", bandwidth);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
+                mm::statistics_remote_usage_lists();
                 exit_flag = 1;
                 break;
             }

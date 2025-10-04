@@ -55,6 +55,7 @@ public:
             cold_slabs_count_[i].store(0);
             other_slabs_count_[i].store(0);
         }
+        cold_slabs_added_ = 0;
 
         // common::debug("GlobalSlabCache: size_class_num: %d, mid_object_slabs_lists_num: %d", size_map.get_size_class_num(), mid_object_slabs_lists_num_);
     }
@@ -87,6 +88,7 @@ public:
         cold_small_object_slab_lists_[size_class].push_back(slab);
         pthread_spin_unlock(&cold_small_object_slab_lists_locks_[size_class]);
         update_statistics(slab, size_class, 1);
+        cold_slabs_added_ += size_map.class_to_pages(size_class);
     }
 
     // Pop 1 front cold slab from cold slab list
@@ -320,6 +322,8 @@ public:
         return {hot_all, cold_all, unfiltered_all, other_all};
     }
 
+    std::atomic<uint64_t> *cold_slabs_count_;
+    std::atomic<uint64_t> cold_slabs_added_;
 
 private:
 
@@ -346,7 +350,6 @@ private:
     std::vector<common::LinkedList<mm::Slab*>> mid_object_slab_lists_;
     pthread_spinlock_t *mid_object_slab_locks_;
     std::atomic<uint64_t> *hot_slabs_count_;
-    std::atomic<uint64_t> *cold_slabs_count_;
     std::atomic<uint64_t> *other_slabs_count_;
 
     int min_evicting_size_class = 0;

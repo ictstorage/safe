@@ -9,15 +9,16 @@ def read_files(file1_path, file2_path):
     swap_in_amout = 0
     accessed_amount = 0
     access_latency_list = []
+    first_time_latency = []
     tmp = 0
     with open(file1_path, 'r') as file1:
         for line in file1:
             if line.startswith("#"):
                 continue
             parts = line.strip().split(" ")
-            if len(parts) != 4:
+            if len(parts) != 5:
                 continue
-            slab_id, slab_size, accessed_size, access_latency = map(int, parts)
+            slab_id, slab_size, accessed_size, access_latency ,first_time = map(int, parts)
             if (access_latency == 0):
                 continue
             if (access_latency <= 8000):
@@ -25,6 +26,7 @@ def read_files(file1_path, file2_path):
             swap_in_amout += slab_size
             accessed_amount += accessed_size
             access_latency_list.append(access_latency)
+            first_time_latency.append(first_time)
     print(f"Swap in amount: {swap_in_amout}")
     print(f"Accessed amount: {accessed_amount}")
     print(f"Swap in amplification: {swap_in_amout / accessed_amount}")
@@ -61,6 +63,22 @@ def read_files(file1_path, file2_path):
     access_latency_list = [x / 1000 for x in access_latency_list]
     accumulated_access_latency_list = [x / 1000 for x in accumulated_access_latency_list]
 
+
+    # Print Mean, P50, P90, P99, P999 with format [Mean, P50, P90, P99, P999]
+    def print_stats(data, label):
+        mean = np.mean(data)
+        p50 = np.percentile(data, 50)
+        p90 = np.percentile(data, 90)
+        p95 = np.percentile(data, 95)
+        p99 = np.percentile(data, 99)
+        p999 = np.percentile(data, 99.9)
+        print(f"{label} Latency (μs): [Mean: {mean:.2f}, P50: {p50:.2f}, P90: {p90:.2f}, P95: {p95:.2f}, P99: {p99:.2f}, P999: {p999:.2f}]")
+    print_stats(access_latency_list, "Chunk")
+    print_stats(first_time_latency, "Chunk first time")
+    print_stats(accumulated_access_latency_list, "Object")
+
+    return access_latency_list, accumulated_access_latency_list
+
     return access_latency_list, accumulated_access_latency_list
 
 def plot_cdf(data1, data2):
@@ -90,7 +108,7 @@ def plot_cdf(data1, data2):
     plt.grid(True, which="minor", ls="--", alpha=0.2)
     
     plt.tight_layout()
-    plt.savefig('cdf_plot.pdf', bbox_inches='tight', dpi=300)
+    plt.savefig('swapin_latency_cdf.pdf', bbox_inches='tight', dpi=300)
 
 def main():
     if len(sys.argv) != 3:
@@ -101,7 +119,7 @@ def main():
     file2_path = sys.argv[2]
     
     lat_list_1, lat_list_2 = read_files(file1_path, file2_path)
-    plot_cdf(lat_list_1, lat_list_2)
+    # plot_cdf(lat_list_1, lat_list_2)
 
 if __name__ == "__main__":
     main()

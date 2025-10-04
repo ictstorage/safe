@@ -16,7 +16,10 @@ exp.txt
 data/
 remote_dereference_breakdown*
 slab_access*
-*.pdf
-*.png
 *.jpg
 evicting_*.txt
+tmp
+figures/
+plot/data/
+*.csv
+third-party/ibm_docker_trace/data_centers

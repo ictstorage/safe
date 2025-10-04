@@ -1,5 +1,6 @@
 #include "api/api.hh"
 #include "api/pointer.hh"
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/evicting.hh"
 #include "mm/mm.hh"
@@ -41,7 +42,7 @@ volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 
 #define IF_RECORD_LATECY 0
-#define PAUSE_BY_TIMEOUT 1
+#define PAUSE_BY_TIMEOUT 0
 
 // IF_RECORD_LATENCY and PAUSE_BY_TIMEOUT only one can be enabled at the same time
 static_assert(IF_RECORD_LATECY != 1 || PAUSE_BY_TIMEOUT == 0,
@@ -128,6 +129,8 @@ struct Obj {
 
 std::atomic<uint64_t> dereference_count{0};
 std::atomic<uint64_t> dereference_object_amount{0};
+std::atomic<uint64_t> progress_cnt{0};
+std::atomic<uint64_t> progress_total{0};
 std::chrono::time_point<std::chrono::system_clock> start_time;
 
 // Trace
@@ -377,6 +380,9 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
         } else {
             // Allocate an object
             auto size = traces[idx].value_size;
+            if (size > 256 * 1024) {
+                size = 256 * 1024;
+            }
             auto obj = safe::salloc(size);
             if (obj == nullptr) {
                 common::error("Object allocation failed");
@@ -396,6 +402,9 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
             idx ++;
         }
     }
+    // Print current idx
+    // common::info("%d", idx);
+    progress_total += traces.size() - idx;
     pthread_barrier_wait(&barrier);
     if (tid == 0) {
         safe::start_eval(); // Used for breakdown and analysis
@@ -405,6 +414,7 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
     // Start the test
     auto start_idx = idx;
     for (int i = start_idx; i < traces.size(); i++) {
+        progress_cnt++;
         if (exit_flag == 1) {
             return;
         }
@@ -421,6 +431,9 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
             auto obj = ptr;
             START_DEREF(obj);
             auto ptr = obj->dereference();
+            if (safe::pointer_exit_flag) {
+                return;
+            }
             RECORD_LATENCY(obj);
             // Check if object value is the RemotablePointer address
             auto content = *reinterpret_cast<uint64_t*>(ptr);
@@ -463,7 +476,7 @@ int main(int argc, char **argv) {
     parallel_load_trace(safe::test_config.trace_file_name);
     common::info("Trace Loading finish");
     auto threads_num = safe::test_config.thread_num;
-    auto td_cap = (350 * MiB) / threads_num;
+    auto td_cap = safe::test_config.td_cap / threads_num;
 
     // Start threads to test
     std::vector<std::thread> threads;
@@ -476,8 +489,9 @@ int main(int argc, char **argv) {
     // Start a thread to report memory usage
     std::thread reporter([&reporter_termination]() {
         double final_throughput = 0.0;
+        uint64_t last_progress = 0;
         while (reporter_termination == 0) {
-            std::this_thread::sleep_for(std::chrono::seconds(1));
+            std::this_thread::sleep_for(std::chrono::seconds(5));
             safe::report_memory_statistics();
             if (dereference_count.load() == 0) {
                 continue;
@@ -489,9 +503,15 @@ int main(int argc, char **argv) {
             auto throughput = (((double)dereference_count * 1000) / duration.count()) / 1000;
             common::info ("Duration: %ld ms", duration.count());
             common::info("Dereference throughput: %f kops", throughput);
+            common::info("Progress: %lu / %lu", progress_cnt.load(), progress_total.load());
+            auto cur_progress = progress_cnt.load();
+            if (cur_progress == last_progress) {
+                DEBUG_PANIC("Blocked");
+            }
+            last_progress = cur_progress;
             mm::l_pageheap->print_breakdown();
-            if (duration.count() > 60 * 1000) { // 2 minutes
-                final_throughput = throughput;
+            final_throughput = throughput;
+            if (duration.count() > 120 * 1000) { // 2 minutes
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
@@ -504,27 +524,34 @@ int main(int argc, char **argv) {
                     while (true);
                 #endif
                 exit_flag = 1;
-                break;
-            }
-            if (duration.count() > 600 * 1000) {
+                safe::pointer_exit_flag = 1;
                 break;
             }
         }
         common::info("[FINAL] Throughput: %f kops", final_throughput);
+        exit(0);
+        // common::info("Evict Amount: %lu", mm::get_evict_amount());
+        // common::info("Evict Time: %lu ms", mm::get_evict_time() / 1000 / 1000);
     });
 
     // Wait for all threads to finish
+    auto cur = std::chrono::system_clock::now();
     for (int i = 0; i < threads_num; i++) {
         threads[i].join();
         common::info("Thread %d finish", i);
+        reporter_termination = 1;
+        if (exit_flag == 1) {
+            break;
+        }
     }
 
     reporter_termination = 1;
     reporter.join();
 
     pthread_barrier_destroy(&barrier);
-    safe::safe_exit();
+    // safe::safe_exit();
     common::info("Test finish");
+    exit(0);
 
     return 0;
 

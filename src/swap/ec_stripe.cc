@@ -6,6 +6,7 @@
 #include "common/normal_list.hh"
 #include "mm/rm_cmpc.hh"
 #include "mm/sizemap.hh"
+#include <atomic>
 #include <cinttypes>
 #include <climits>
 #include <cstdint>
@@ -28,6 +29,14 @@ std::atomic<uint64_t> stripe_id_counter{0};
 common::ConcurrentMap<stripe_id_t, ObjectStripe *> stripe_map;
 common::ConcurrentMap<stripe_id_t, SlabStripe *> slab_stripe_map;
 
+std::atomic<uint64_t> add_stripe_amount{0};
+std::atomic<uint64_t> remove_stripe_amount{0};
+uint64_t get_add_stripe_amount() {
+    return add_stripe_amount.load();
+}
+uint64_t get_remove_stripe_amount() {
+    return remove_stripe_amount.load();
+}
 // List of slab stripes
 int min_sc_size_class = INT_MAX;
 std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_cc_;
@@ -57,6 +66,8 @@ void ec_init(int failure_node) {
 stripe_id_t new_stripe_id() {
     return stripe_id_counter.fetch_add(1);
 }
+
+std::atomic<uint64_t>debug_stripe_data_amout{0};
 
 bool SlabStripePerfetMeshable(uint8_t stripe_1_holes, uint8_t stripe_2_holes) {
     DEBUG_ASSERT(stripe_1_holes > 0, "Stripe 1 holes should not be zero");
@@ -169,6 +180,7 @@ void slab_stripe_add(stripe_id_t stripe_id, SlabStripe *stripe) {
         DEBUG_PANIC("SlabStripe: stripe is null");
         return;
     }
+    DEBUG_ASSERT(stripe_id == stripe->get_stripe_id(), "Stripe ID should be the same");
     auto res = slab_stripe_map.insert(stripe_id, stripe);
     if (!res) {
         common::error("Failed to add slab stripe with ID %lu", stripe_id);
@@ -566,6 +578,8 @@ void SlabStripeListsFineLock::add_new_stripe(int size_class, SlabStripe *stripe)
     list.delta_list.stripe_num++;
     list.delta_stripe_num->store(list.delta_list.stripe_num);
     (void)pthread_spin_unlock(&list.delta_list.lock);
+    debug_stripe_data_amout.fetch_add(mm::size_map.class_to_pages(size_class) * ec_m);
+    add_stripe_amount.fetch_add(mm::size_map.class_to_pages(size_class) * ec_m);
 }
 
 bool SlabStripeListsFineLock::lock_current_size_class(int size_class) {
@@ -596,6 +610,8 @@ void SlabStripeListsFineLock::batch_remove_empty_stripes(int size_class, std::ve
         DEBUG_PANIC("SlabStripeListsFineLock: size_class out of range");
         return;
     }
+    int find_count = 0;
+    int max_find_count = 1024 * 4;
     auto &list = sc_lists_[size_class];
     (void)pthread_spin_lock(&list.global_list.lock);
     if (list.global_list.list.empty()) {
@@ -612,6 +628,7 @@ void SlabStripeListsFineLock::batch_remove_empty_stripes(int size_class, std::ve
                 auto next = head->get_next();
                 list.global_list.list.remove(head);
                 list.global_list.stripe_num--;
+                find_count++;
                 empty_stripes.push_back(stripe);
                 head = next;
             } else {
@@ -619,6 +636,7 @@ void SlabStripeListsFineLock::batch_remove_empty_stripes(int size_class, std::ve
             }
         } else {
             int valid_count = 0;
+            DEBUG_ASSERT(size_class == stripe->get_slab(0)->get_size_class(), "Size class should match");
             int slot_count_per_slab = mm::size_map.get_object_num_per_slab(size_class);
             for (int i = 0; i < ec_k; i++) {
                 auto slab = stripe->get_slab(i);
@@ -630,16 +648,28 @@ void SlabStripeListsFineLock::batch_remove_empty_stripes(int size_class, std::ve
                 auto next = head->get_next();
                 list.global_list.list.remove(head);
                 list.global_list.stripe_num--;
+                find_count++;
                 for (int i = 0; i < ec_k; i++) {
                     // Set all holes to 0, meaning all slabs are empty
                     stripe->set_stripe_holes(i);
                 }
+                debug_stripe_data_amout.fetch_sub(mm::size_map.class_to_pages(size_class) * ec_m);
+                // remove_stripe_amount.fetch_add(mm::size_map.class_to_pages(size_class) * ec_m);
+                remove_stripe_amount.fetch_add(1);
                 empty_stripes.push_back(stripe);
                 head = next;
             } else {
                 head = head->get_next();
             }
         }
+        if (find_count >= max_find_count) {
+            // We will not find too many stripes in one batch
+            break;
+        }
+    }
+    if (find_count != empty_stripes.size()) {
+        common::error("SlabStripeListsFineLock: find_count %d does not match empty_stripes size %lu", find_count, empty_stripes.size());
+        DEBUG_PANIC("SlabStripeListsFineLock: find_count does not match empty_stripes size");
     }
     (void)pthread_spin_unlock(&list.global_list.lock);
 }
@@ -806,6 +836,8 @@ void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *
         }
 
         // Calculate the amount of data, holes, and fragmentation
+        uint32_t actual_size_class = stripe->get_slab(0)->get_size_class();
+        DEBUG_ASSERT(actual_size_class == size_class, "Size class should match");
         int using_slab = 0;
         for (int i = 0; i < ec_k; i++) {
             // If hole in here, we will count it as a hole
@@ -815,23 +847,24 @@ void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *
                 continue;
             }
             auto slab = stripe->get_slab(i);
-            auto slot_ = mm::size_map.get_object_num_per_slab(size_class);
+            auto slot_ = mm::size_map.get_object_num_per_slab(actual_size_class);
             auto available_slot = slab->get_available_slot_num();
+            DEBUG_ASSERT(available_slot <= slot_, "Available slot should be less than total slot");
             if (available_slot < slot_) {
-                *frag_amount += available_slot * mm::size_map.class_to_size(size_class);
-                *data_amount += (slot_ - available_slot) * mm::size_map.class_to_size(size_class);
+                *frag_amount += available_slot * mm::size_map.class_to_size(actual_size_class);
+                *data_amount += (slot_ - available_slot) * mm::size_map.class_to_size(actual_size_class);
                 using_slab++;
             }
         }
         if (using_slab != 0) {
-            *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
-            *parity_amount += ec_p * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(actual_size_class) * mm::size_map.get_object_num_per_slab(actual_size_class);
+            *parity_amount += ec_p * mm::size_map.class_to_size(actual_size_class) * mm::size_map.get_object_num_per_slab(actual_size_class);
         } else {
-            *uncollected_amount += ec_m * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *uncollected_amount += ec_m * mm::size_map.class_to_size(actual_size_class) * mm::size_map.get_object_num_per_slab(actual_size_class);
         }
         head = head->get_next();
     }
-    pthread_spin_unlock(&ss_list.delta_list.lock);
+    pthread_spin_unlock(&ss_list.global_list.lock);
     pthread_spin_lock(&ss_list.delta_list.lock);
     if (ss_list.delta_list.list.empty()) {
         // If the list is empty, we will return
@@ -850,6 +883,7 @@ void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *
         }
 
         // Calculate the amount of data, holes, and fragmentation
+        uint32_t actual_size_class = stripe->get_slab(0)->get_size_class();
         int using_slab = 0;
         for (int i = 0; i < ec_k; i++) {
             // If hole in here, we will count it as a hole
@@ -859,19 +893,19 @@ void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *
                 continue;
             }
             auto slab = stripe->get_slab(i);
-            auto slot_ = mm::size_map.get_object_num_per_slab(size_class);
+            auto slot_ = mm::size_map.get_object_num_per_slab(actual_size_class);
             auto available_slot = slab->get_available_slot_num();
             if (available_slot < slot_) {
-                *frag_amount += available_slot * mm::size_map.class_to_size(size_class);
-                *data_amount += (slot_ - available_slot) * mm::size_map.class_to_size(size_class);
+                *frag_amount += available_slot * mm::size_map.class_to_size(actual_size_class);
+                *data_amount += (slot_ - available_slot) * mm::size_map.class_to_size(actual_size_class);
                 using_slab++;
             }
         }
         if (using_slab != 0) {
-            *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
-            *parity_amount += ec_p * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(actual_size_class) * mm::size_map.get_object_num_per_slab(actual_size_class);
+            *parity_amount += ec_p * mm::size_map.class_to_size(actual_size_class) * mm::size_map.get_object_num_per_slab(actual_size_class);
         } else {
-            *uncollected_amount += ec_m * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *uncollected_amount += ec_m * mm::size_map.class_to_size(actual_size_class) * mm::size_map.get_object_num_per_slab(actual_size_class);
         }
         head = head->get_next();
     }
