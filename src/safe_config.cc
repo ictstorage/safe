@@ -215,10 +215,6 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
                 common::error("Not support object size larger than 256KiB yet :(, because we only implemented allocate object within size class");
                 std::exit(1);
             }
-            if (test_config.obj_size < 512) {
-                common::error("Only object size larger than 512 bytes can be swapped out, this can be changed in evicting.cc:min_evicting_size");
-                std::exit(1);
-            }
             break;
         }
         case 8: {

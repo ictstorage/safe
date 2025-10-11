@@ -24,6 +24,7 @@ struct MNCalcReply {
 }__attribute__((packed));
 
 void mn_calc_init();
+void mn_merge(mm::MergeRPC merge_rpc);
 void execute_mn_calc_task(const MNCalcTask &task);
 
 #endif // __MN_CALC_HH__

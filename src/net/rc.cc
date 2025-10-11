@@ -109,6 +109,7 @@ RemoteSlabInfo ReliableConnection::req_mem(size_t len) {
 
     if (wc.opcode != IBV_WC_SEND) {
         common::error("Unexpected opcode %d", wc.opcode);
+        common::error("Req : ID %lu", wc.wr_id);
         DEBUG_PANIC("Unexpected opcode");
     }
 

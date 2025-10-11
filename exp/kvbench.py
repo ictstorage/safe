@@ -16,22 +16,24 @@ def run_experiments(workload_idx, degraded=False):
     gc_threads_num = 4
 
     baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    # baselines = ['EC-Cache', 'SAFE']
-    # # baselines = ['Carbink']
-    # # baselines = ['Non-FT']
-    # baselines = ['EC-Cache']
+    baselines = ['SAFE-degraded', 'EC-Cache-degraded']
+    # baselines = ['SAFE', 'SAFE-degraded']
+    # baselines = ['Carbink-degraded']
+    baselines = ['Non-FT', 'Non-FT', 'Non-FT', 'Non-FT', 'Non-FT']
     workloads = ['third-party/twitter_trace/cluster6-50m',
                  'third-party/twitter_trace/cluster8-50m',
                  'third-party/twitter_trace/cluster9-50m']
-    workloads_amount = [550 * 1024 * 1024, 600 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
+    workloads_amount = [450 * 1024 * 1024, 600 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
     workload_use = 0
     # workload_use = workload_idx # index to workloads and workloads_amount
     ratios = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] # 9 points
-    ratios = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] # 9 points
+    ratios = [0.3, 0.4] # 9 points
+    # ratios = [0.9] # 9 points
+    # ratios = [0.3, 0.4, 0.5, 0.6, 0.7] # 9 points
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
-        'if_non_ft' : 'non-ft'
+        'if_non_ft' : 'non-ft',
     }
     config['Carbink'] = {
         'granularity' : 'slab',
@@ -63,13 +65,13 @@ def run_experiments(workload_idx, degraded=False):
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '256B'
+        'border' : '32B'
     }
     config['EC-Cache-degraded'] = {
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '256B',
+        'border' : '32B',
         'degraded': True
     }
 
@@ -79,9 +81,6 @@ def run_experiments(workload_idx, degraded=False):
         "./build_release/test/workload/test_twitter_trace_same_amout",
     ]
     base_command_parts += ["-f", workloads[workload_use]]
-
-    # if degraded:
-    #     base_command_parts.append("--degraded")
 
     print("[EXP]Starting experiments...")
     print("=" * 40)
@@ -93,7 +92,7 @@ def run_experiments(workload_idx, degraded=False):
     if workload_use == 0:
         base_command_parts += ["--max_thread_cache_size", "64KiB"]
     elif workload_use == 1:
-        base_command_parts += ["--max_thread_cache_size", "16KiB"]
+        base_command_parts += ["--max_thread_cache_size", "8KiB"]
     elif workload_use == 2:
         base_command_parts += ["--max_thread_cache_size", "1KiB"]
 
@@ -101,8 +100,6 @@ def run_experiments(workload_idx, degraded=False):
         local_capacity = workloads_amount[workload_use] * ratio
         # Covert to MiB string
         local_capacity_mib_str = f"{int(local_capacity / (1024 * 1024))}MiB"
-        # if workload_use == 1 and ratio < 0.4:
-            # base_command_parts += ["--min_evicting_size", "8"]
 
         for baseline in baselines:
             command = base_command_parts.copy()

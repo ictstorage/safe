@@ -357,6 +357,7 @@ RemotablePointer::RemotablePointer(void* object_addr, uint32_t size_class) {
     // Set first 8byte of object to this address
     uint64_t *content = reinterpret_cast<uint64_t*>(object_addr);
     *content = (uint64_t)this;
+    // common::info("Write %lx %lx", object_addr, *content);
 }
 
 RemotablePointer::~RemotablePointer() {
@@ -609,13 +610,8 @@ void RemotablePointer::fetch_remote_object_self_coding_degraded(ec::stripe_id_t 
     #endif
 }
 
-#if (BREAKDOWN_EXP)
-void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe(ec::stripe_id_t stripe_id, int idx,
-    std::chrono::high_resolution_clock::time_point start, uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown) {
-#else
 void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe_degraded(ec::stripe_id_t stripe_id, int idx,
     std::chrono::high_resolution_clock::time_point start, uint32_t remote_dereference_timeout, int failure_node_id) {
-#endif
     #if (BREAKDOWN_EXP)
         auto start_get_stripe = std::chrono::high_resolution_clock::now();
     #endif
@@ -661,6 +657,7 @@ void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe_degraded
     }
     auto split_size_class= remote_slabs[0]->get_size_class();
     auto split_size = mm::size_map.class_to_size(split_size_class);
+    auto actual_split_size = object_size / ec::ec_k;
 
     for (int i = 0; i < ec::ec_k; i++) {
         auto slab_start_addr = remote_slabs[i]->get_start_addr();
@@ -674,8 +671,8 @@ void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe_degraded
         ibv_qp *qp = rc->get_qp();
         ibv_sge sge;
         memset(&sge, 0, sizeof(sge));
-        sge.addr = (uintptr_t)local_obj_addr + i * split_size;
-        sge.length = split_size;
+        sge.addr = (uintptr_t)local_obj_addr + i * actual_split_size;
+        sge.length = actual_split_size;
         sge.lkey = local_object_lkey;
 
         ibv_send_wr wr;
@@ -749,10 +746,10 @@ void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe_degraded
             corrupted[0] = (u_char *)tmp_buffer[0].ptr;
             continue;
         }
-        recov[j++] = (u_char *)local_obj_addr + i * split_size;
+        recov[j++] = (u_char *)local_obj_addr + i * actual_split_size;
     }
     recov[ec::ec_k - 1] = (u_char *)tmp_buffer[1].ptr;
-    ec_encode_data(split_size, ec::ec_k, 1, ec::g_de_tbls, recov, corrupted);
+    ec_encode_data(actual_split_size, ec::ec_k, 1, ec::g_de_tbls, recov, corrupted);
 
     // 5. Set the object pointer to the local object
     uint64_t cur_pointer_content = pointer_.load();
@@ -842,6 +839,7 @@ void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe(ec::stri
     }
     auto split_size_class= remote_slabs[0]->get_size_class();
     auto split_size = mm::size_map.class_to_size(split_size_class);
+    auto actual_split_size = object_size / ec::ec_k;
 
     for (int i = 0; i < ec::ec_k; i++) {
         auto slab_start_addr = remote_slabs[i]->get_start_addr();
@@ -855,8 +853,8 @@ void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe(ec::stri
         ibv_qp *qp = rc->get_qp();
         ibv_sge sge;
         memset(&sge, 0, sizeof(sge));
-        sge.addr = (uintptr_t)local_obj_addr + i * split_size;
-        sge.length = split_size;
+        sge.addr = (uintptr_t)local_obj_addr + i * actual_split_size;
+        sge.length = actual_split_size;
         sge.lkey = local_object_lkey;
 
         ibv_send_wr wr;
@@ -2393,6 +2391,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 auto res = cas_pointer(_rp, new_pointer);
                 if (!res) {
                     // If failed, continue and try again
+                    // common::info("Deallocate object");
                     mm::l_thread_slab_cache->deallocate_object(size_class_, new_obj);
                     // common::info("snapshot failed");
                     if (check_timeout(start, local_dereference_timeout)) {

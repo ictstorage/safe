@@ -202,7 +202,7 @@ public:
                 // Small object slab
                 auto size_class = slab->get_size_class();
                 pthread_spin_lock(&small_object_slab_locks_[size_class]);
-                // printf("Push back slab %p to global slab cache\n", slab);
+                // common::info("Push back slab %lx to global slab cache, %lu", slab->get_start_addr(), *(uint64_t *)(slab->get_start_addr()));
                 small_object_slab_lists_[size_class].push_back(slab);
                 pthread_spin_unlock(&small_object_slab_locks_[size_class]);
                 update_statistics(slab, size_class, 1);

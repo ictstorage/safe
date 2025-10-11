@@ -95,8 +95,9 @@ inline void report_memory_statistics() {
     // common::info("[RM_CMPT]GC: %lu", debug_get_remote_memory_gc());
     // common::info("[EVICT]Alloc: %lu", debug_get_evict_alloc_num());
     // common::info("[STRIPE]Add stripe page amount : %lu, remove %lu", ec::get_add_stripe_amount(), ec::get_remove_stripe_amount());
-    common::info("Remove: %lu, Evict: %lu, Release: %lu", debug_get_remove_slab_num(), debug_get_evict_slab_num(), debug_get_evict_release_slab_num());
-    common::info("Released in PH %lu", l_release_pages_num);
+    // common::info("Remove: %lu, Evict: %lu, Release: %lu", debug_get_remove_slab_num(), debug_get_evict_slab_num(), debug_get_evict_release_slab_num());
+    // common::info("Released in PH %lu", l_release_pages_num);
+    // common::info("%lu", cpu_time.load());
     common::info("==================================================================");
 }
 

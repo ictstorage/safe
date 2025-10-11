@@ -193,6 +193,11 @@ void Filtering::filtering_one_size_class(int size_class, bool cold) {
             uint32_t hotness = 0;
             uint64_t _rp_m = 0;
             auto _rp = rp_from_objmeta;
+            if (_rp == 0) {
+                common::error("Null Pointer in %lx", object_addr);
+                // DEBUG_PANIC("Null pointer when filtering");
+                continue;
+            }
             auto addr_from_pointer = _rp->load_pointer() & safe::RemotablePointer::address_mask;
             if (addr_from_pointer != reinterpret_cast<uint64_t>(object_addr)) {
                 continue;

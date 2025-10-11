@@ -59,13 +59,13 @@ void alloc_thread(int td_n) {
         int size_class =  10 + rand() % 20; // Random size class between 29 and 48
         int slot_num = mm::size_map.get_object_num_per_slab(size_class);
         for (int i = 0; i < ec::ec_m; ++i) {
-            slabs[i] = far_cache[i]->allocate_slab(size_class);
+            // slabs[i] = far_cache[i]->allocate_slab(size_class);
             if (!slabs[i]) {
                 common::error("Failed to allocate slab in thread %d", td_n);
                 while (slabs[i] == nullptr && !exit_flag) {
                     usleep(1000); // Sleep for a while before retrying
                     // Retry allocation if slab is null
-                    slabs[i] = far_cache[i]->allocate_slab(size_class);
+                    // slabs[i] = far_cache[i]->allocate_slab(size_class);
                 }
             }
             slabs[i]->set_node_id(i); // Set node ID for the slab

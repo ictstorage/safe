@@ -94,6 +94,11 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
             execute_mn_calc_task(calc_task);
             break;
         }
+        case MNTaskType::Merge: {
+            auto merge_rpc = task.merge_rpc;
+            mn_merge(merge_rpc);
+            break;
+        }
         case MNTaskType::Exit:
             common::info("Exit");
             mn_runtime_destroy();

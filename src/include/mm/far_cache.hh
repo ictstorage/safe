@@ -39,7 +39,7 @@ public:
     FarCache() = delete;
     FarCache(uint32_t size_class_num, PageHeap *pageheap,
                     // uint64_t max_cache_size_per_size_class = 256 * KiB)
-                    uint64_t max_cache_size_per_size_class = 1 * MiB, int async_swap_out_ = 0, std::function<void(int)> wait_all_evicting_reqs_complete_ = nullptr)
+                    uint64_t max_cache_size_per_size_class = 1 * MiB, int async_swap_out_ = 1, std::function<void(int)> wait_all_evicting_reqs_complete_ = nullptr)
                     : size_class_num_(size_class_num),
                       ordered_slab_lists_(size_class_num),
                       batch_size_(size_class_num),
@@ -66,11 +66,11 @@ public:
 
     DISALLOW_COPY_AND_MOVE(FarCache);
 
-    Slab *allocate_slab(uint32_t size_class) {
+    Slab *allocate_slab(uint32_t size_class, int aync_) {
         // if free slabs in cache empty, allocate from pageheap
         if (ordered_slab_lists_[size_class].empty()) {
-            if (async_swap_out) {
-                wait_all_evicting_reqs_complete(size_class);
+            if (aync_) {
+                wait_all_evicting_reqs_complete(86);
             }
             // Batch allocate slabs from pageheap
             if (batch_size_[size_class] < max_slab_num_per_size_class_[size_class]) {
@@ -105,7 +105,7 @@ public:
         auto next_idx = cur_object_allocated_slabs_[size_class].next_idx;
         auto object_num_per_slab = mm::size_map.get_object_num_per_slab(size_class);
         if (slab == nullptr || next_idx >= object_num_per_slab) {
-            auto slab_new = allocate_slab(size_class);
+            auto slab_new = allocate_slab(size_class, 0);
             if (slab_new == nullptr) {
                 return {0, nullptr, 0, 0};
             }

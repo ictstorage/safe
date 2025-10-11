@@ -30,7 +30,6 @@
 #include <vector>
 #include <thread>
 
-uint64_t cap;
 std::atomic<uint64_t> memory_usage(0);
 std::mt19937_64 *gen;
 std::uniform_int_distribution<uint64_t> *dist;
@@ -141,6 +140,7 @@ struct Trace {
 std::vector<Trace> traces;
 
 std::mutex tmp_mtx;
+volatile int stop_test = 0;
 
 // ===========================================================================
 //                     Trace Loader
@@ -462,13 +462,13 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
             dereference_count++;
         }
     }
+    stop_test = 1;
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_unregister();
 }
 
 int main(int argc, char **argv) {
     safe::safe_init(argc, argv);
-    cap = safe::safe_get_capacity();
 
     pthread_barrier_init(&barrier, nullptr, safe::test_config.thread_num);
 
@@ -511,7 +511,7 @@ int main(int argc, char **argv) {
             last_progress = cur_progress;
             mm::l_pageheap->print_breakdown();
             final_throughput = throughput;
-            if (duration.count() > 120 * 1000) { // 2 minutes
+            if (duration.count() > 120 * 1000 || stop_test == 1) { // 2 minutes
                 EXIT_RECORD(0);
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();

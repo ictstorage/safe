@@ -304,7 +304,7 @@ void Evicting::non_ft_evict(Slab **local_slabs, int slab_num) {
 
     // Allocate remote slabs
     for (int i = 0; i < slab_num; i++) {
-        auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(local_slabs[0]->get_size_class());
+        auto remote_slab = evicting_instance->far_cache[i % ec::ec_m]->allocate_slab(local_slabs[0]->get_size_class(), 0);
         if (remote_slab == nullptr) {
             common::error("Failed to allocate remote slab from node id: %d, ip: %s", i, net::g_net_res->remote_ips[i].c_str());
             DEBUG_PANIC("Failed to allocate remote slab");
@@ -419,7 +419,7 @@ void Evicting::non_ft_evict(Slab **local_slabs, int slab_num) {
 
     // Poll send completion
     // Wait for all send requests to complete
-    ibv_wc wcs[16];
+    ibv_wc wcs[slab_num];
     int poll_result;
     int complete_num = 0;
     do {
@@ -519,7 +519,7 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
 
     // Allocate remote slabs
     for (int i = 0; i < ec::ec_m; i++) {
-        auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(local_slabs[0]->get_size_class());
+        auto remote_slab = evicting_instance->far_cache[i]->allocate_slab(local_slabs[0]->get_size_class(), 0);
         if (remote_slab == nullptr) {
             common::error("Failed to allocate remote slab from node id: %d, ip: %s", i, net::g_net_res->remote_ips[i].c_str());
             DEBUG_PANIC("Failed to allocate remote slab");
@@ -559,7 +559,7 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
 
 thread_local int on_flight_reqs = 0;
 constexpr int max_on_flight_reqs = 512;
-thread_local uint64_t wr_id_start = 10000;
+thread_local uint64_t wr_id_start = 333000000;
 thread_local uint64_t slab_task_id_start = 0;
 struct SelfCodingObjTask {
     safe::RemotablePointer *rp = nullptr;
@@ -603,6 +603,7 @@ void Evicting::self_coding_poll_cq() {
                 common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
                 exit(1);
             }
+            DEBUG_ASSERT(wcs[i].opcode == IBV_WC_RDMA_WRITE, "Not write req");
             auto wr_id = wcs[i].wr_id;
             auto it = wrid_task_map.find(wr_id);
             if (it == wrid_task_map.end()) {
@@ -708,8 +709,12 @@ void Evicting::self_coding_multi_slabs_async(std::vector<Slab *> &slabs) {
     // DEBUG_ASSERT(object_num_total == split_num_per_slab, "Object num total should be equal to split num per slab");
     Slab *remote_slabs[ec::ec_m];
     uint64_t remote_slab_id[ec::ec_m];
+    int aync_ = 0;
+    if (size_class >= aync_boder) {
+        aync_ = 1;
+    }
     for (int i = 0; i < ec::ec_m; i++) {
-        remote_slabs[i] = evicting_instance->far_cache[i]->allocate_slab(split_size_class);
+        remote_slabs[i] = evicting_instance->far_cache[i]->allocate_slab(split_size_class, aync_);
         if (remote_slabs[i] == nullptr) {
             common::error("Failed to allocate remote slab from node id: %d, ip: %s", i, net::g_net_res->remote_ips[i].c_str());
             DEBUG_PANIC("Failed to allocate remote slab");
@@ -767,7 +772,6 @@ void Evicting::self_coding_multi_slabs_async(std::vector<Slab *> &slabs) {
         int split_size_class = size_map.get_size_class(size_map.class_to_size(cur_obj_size_class) / ec::ec_k);
         DEBUG_ASSERT(split_size_class ==remote_slabs[0]->get_size_class(), "Split size class should be equal to remote slab size class");
         ec::slab_stripe_lists_sc_->add_new_stripe(split_size_class, cur_stripe);
-        on_flight_reqs = 0;
     }
 }
 
@@ -1467,7 +1471,7 @@ void Evicting::evict_non_cold_slabs(int size_class) {
             // batch_num = ec::ec_k;
             batch_num = async_batch_num;
         } else if (coding_method(size_class) == CodingMethod::NON_FT) {
-            batch_num = ec::ec_m;
+            batch_num = ec::ec_k;
         } else {
             batch_num = ec::ec_k;
         }

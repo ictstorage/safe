@@ -14,6 +14,7 @@
 #include "net/net_resource.hh"
 #include "swap/ec_stripe.hh"
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -35,6 +36,8 @@ uint64_t get_remote_memory_compaction_amount() {
 uint64_t debug_get_remote_memory_gc() {
     return debug_remote_memory_gc.load();
 }
+std::atomic<uint64_t> cpu_time{0};
+std::atomic<uint64_t> network_used{0};
 
 /* Thread local variables */
 thread_local RemoteMemoryCompaction *remote_memory_compaction_instance = nullptr;
@@ -167,6 +170,55 @@ void post_recv_from_parity(int *parity_nodes_id) {
         }
     }
 
+}
+void RemoteMemoryCompaction::send_merge_rpc(int node_id, MergeRPC merge_rpc) {
+    MNTask mn_task{};
+    mn_task.task_type = MNTaskType::Merge;
+    for (int i = 0; i < ec::ec_p; i ++) {
+        merge_rpc.buffers[i] = (uint64_t)remote_buffer[node_id][i]->get_start_addr();
+        merge_rpc.lkey[i] = remote_buffer[node_id][i]->lkey;
+        merge_rpc.buffer_on_parity[i] = (uint64_t)remote_buffer[i + ec::ec_k][0]->get_start_addr();
+        merge_rpc.rkey[i] = (uint64_t)remote_buffer[i + ec::ec_k][0]->rkey;
+    }
+    memcpy(&mn_task.merge_rpc, &merge_rpc, sizeof(merge_rpc));
+
+    // Send RPC request to remote node
+    auto rc = net::tl_net_res->rcs[node_id];
+    auto qp = rc->get_qp();
+    memcpy(rc->get_send_buf(), &mn_task, sizeof(mn_task));
+    ibv_sge send_sge;
+    ibv_send_wr send_wr, *bad_send_wr = nullptr;
+
+    memset(&send_sge, 0, sizeof(send_sge));
+    memset(&send_wr, 0, sizeof(send_wr));
+
+    send_sge.addr = (uintptr_t)rc->get_send_buf();
+    send_sge.length = sizeof(mn_task);
+    send_sge.lkey = rc->get_send_mr()->lkey;
+
+    send_wr.wr_id = net::tl_net_res->next_wr_id++;
+    send_wr.sg_list = &send_sge;
+    send_wr.num_sge = 1;
+    send_wr.opcode = IBV_WR_SEND;
+    send_wr.send_flags = IBV_SEND_SIGNALED;
+
+    if (ibv_post_send(qp, &send_wr, &bad_send_wr)) {
+        common::error("Failed to post send request");
+        exit(1);
+    }
+
+    // Poll send cq for completion
+    ibv_wc wc;
+    while (ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc) == 0);
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+
+    if (wc.opcode != IBV_WC_SEND) {
+        common::error("Unexpected opcode %d", wc.opcode);
+        DEBUG_PANIC("Unexpected opcode");
+    }
 }
 
 CalcDeltaContext RemoteMemoryCompaction::calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, Slab **parity_slabs, int parity_num, int hole_id, int hole_num) {
@@ -691,6 +743,28 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
 
     // Step 1: Read main slabs and fragment slabs to local buffer
     // If empty slab, just skip it
+    if (rpc_compact) {
+        for (int i = 0; i < ec::ec_m; i ++) {
+            MergeRPC rpc;
+            memset(&rpc, 0, sizeof(rpc));
+            rpc.object_size = size_map.class_to_size(cur_size_class);
+            rpc.object_num_per_slab = size_map.get_object_num_per_slab(cur_size_class);
+            rpc.main_start = (uint64_t)stripes[main_stripe]->get_slab(i)->get_start_addr();
+            rpc.frag_start = (uint64_t)stripes[1 - main_stripe]->get_slab(i)->get_start_addr();
+            for (int j = 0; j < rpc.object_num_per_slab; j ++) {
+                if (stripes[main_stripe]->get_slab(i)->test_slot(j)) {
+                    rpc.bitmap_main[j / 64] |= (1ULL << (j % 64));
+                }
+                if (stripes[1 - main_stripe]->get_slab(i)->test_slot(j)) {
+                    rpc.bitmap_frag [j / 64] |= (1ULL << (j % 64));
+                }
+            }
+            rpc.if_send_parity = false; // Self-coding can merge parity without cross node transfer
+            send_merge_rpc(i, rpc);
+        }
+    }
+    // We still need to read remote pointer, this can be done by wait for MN reply
+    // But we directly read here
     int rma_count = 0;
     Slab *main_slab_buffer[ec::ec_k];
     Slab *frag_slab_buffer[ec::ec_k];
@@ -800,15 +874,15 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
                     continue;
                 }
                 DEBUG_ASSERT(idx_1 < slot_num, "Index out of bounds for main slab");
-                //debug
-                auto obj_remote_addr_1 = static_cast<char *>((stripes[main_stripe]->get_slab(i)->get_start_addr())) + idx_1 * object_size;
-                auto obj_remote_addr_2 = static_cast<char *>((stripes[1 - main_stripe]->get_slab(i)->get_start_addr())) + idx_2 * object_size;
-                auto slab_id_from_pointer = ((safe::RemotablePointer *)remote_ptr)->load_pointer();
-                slab_id_from_pointer = safe::RemotablePointer::get_slab_id(slab_id_from_pointer);
-                if (slab_id_from_pointer != cur_frag_slab->get_slab_id()) {
-                    // common::info("[1]Old slab ID mismatch, expected: %lu, got: %lu", cur_frag_slab->get_slab_id(), slab_id_from_pointer);
-                }
                 if (i == 0) {
+                    //debug
+                    auto obj_remote_addr_1 = static_cast<char *>((stripes[main_stripe]->get_slab(i)->get_start_addr())) + idx_1 * object_size;
+                    auto obj_remote_addr_2 = static_cast<char *>((stripes[1 - main_stripe]->get_slab(i)->get_start_addr())) + idx_2 * object_size;
+                    auto slab_id_from_pointer = ((safe::RemotablePointer *)remote_ptr)->load_pointer();
+                    slab_id_from_pointer = safe::RemotablePointer::get_slab_id(slab_id_from_pointer);
+                    if (slab_id_from_pointer != cur_frag_slab->get_slab_id()) {
+                        // common::info("[1]Old slab ID mismatch, expected: %lu, got: %lu", cur_frag_slab->get_slab_id(), slab_id_from_pointer);
+                    }
                     ObjectMoved obj_moved;
                     obj_moved.rp = reinterpret_cast<safe::RemotablePointer *>(remote_ptr);
                     for (int j = 0; j < ec::ec_m; j++) {
@@ -841,9 +915,11 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
         rma_count++;
     }
 
-    for (int i = 0; i < ec::ec_p; i++) {
-        send_rma_req(1, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Write parity slab back to remote
-        rma_count++;
+    if (!rpc_compact) {
+        for (int i = 0; i < ec::ec_p; i++) {
+            send_rma_req(1, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Write parity slab back to remote
+            rma_count++;
+        }
     }
 
     // Poll send cq for completion
@@ -994,6 +1070,29 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
 
     // Step 1: Read main slabs and fragment slabs to local buffer
     // If empty slab, just skip it
+    if (rpc_compact) {
+        // Send merge task to k nodes
+        for (int i = 0; i < ec::ec_k; i ++) {
+            MergeRPC rpc;
+            memset(&rpc, 0, sizeof(rpc));
+            rpc.object_size = size_map.class_to_size(cur_size_class);
+            rpc.object_num_per_slab = size_map.get_object_num_per_slab(cur_size_class);
+            rpc.main_start = (uint64_t)stripes[main_stripe]->get_slab(i)->get_start_addr();
+            rpc.frag_start = (uint64_t)stripes[1 - main_stripe]->get_slab(i)->get_start_addr();
+            for (int j = 0; j < rpc.object_num_per_slab; j ++) {
+                if (stripes[main_stripe]->get_slab(i)->test_slot(j)) {
+                    rpc.bitmap_main[j / 64] |= (1ULL << (j % 64));
+                }
+                if (stripes[1 - main_stripe]->get_slab(i)->test_slot(j)) {
+                    rpc.bitmap_frag [j / 64] |= (1ULL << (j % 64));
+                }
+            }
+            rpc.if_send_parity = true;
+            send_merge_rpc(i, rpc);
+        }
+    }
+    // We still need to read remote pointer, this can be done by wait for MN reply
+    // But we directly read here
     int rma_count = 0;
     Slab *main_slab_buffer[ec::ec_k];
     Slab *frag_slab_buffer[ec::ec_k];

@@ -3,6 +3,7 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/global_slab_cache.hh"
+#include "mm/page.hh"
 #include "mm/sizemap.hh"
 #include "mm/slab.hh"
 #include <cstdint>
@@ -19,18 +20,20 @@ Object ThreadSlabCache::allocate_object_locally(uint32_t size_class) {
             || last_positions_[size_class].last_slab->get_next() != nullptr, "No available slot");
 
     void* ptr = nullptr;
+    Slab *used_slab = nullptr;
     auto slot_idx = last_positions_[size_class].slot_idx + 1;
     if (slot_idx == mm::size_map.get_object_num_per_slab(size_class)) {
         // The slab is full, try next slab
         auto next_slab_listnode = last_positions_[size_class].last_slab->get_next();
         ptr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(next_slab_listnode->get_data()->get_start_addr()));
         last_positions_[size_class] = {next_slab_listnode, 0};
+        used_slab = next_slab_listnode->get_data();
     } else {
         auto slab = last_positions_[size_class].last_slab->get_data();
         ptr = reinterpret_cast<void*>(reinterpret_cast<uint64_t>(slab->get_start_addr()) + slot_idx * mm::size_map.class_to_size(size_class));
         last_positions_[size_class].slot_idx = slot_idx;
+        used_slab = slab;
     }
-
     // Update slab metadata
     auto slab = last_positions_[size_class].last_slab->get_data();
     slab->mark_slot(last_positions_[size_class].slot_idx);
@@ -66,6 +69,14 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class, breakdown
         // 3. Update last_positions_[size_class]
 
         // 1. Put all slabs in ordered_slab_lists_[size_class] to global free list
+        if (!ordered_slab_lists_[size_class].empty()) {
+            auto debug_head = ordered_slab_lists_[size_class].get_head()->get_data();
+            auto debug_content = *(uint64_t *)(debug_head->get_start_addr());
+            if (!debug_content) {
+                common::error("Bug: %lx, 0", debug_head->get_start_addr());
+                DEBUG_ASSERT(debug_content, "Should not be 0");
+            }
+        }
         global_slab_cache.push_back_slabs(ordered_slab_lists_[size_class]);
         DEBUG_ASSERT(ordered_slab_lists_[size_class].empty(), "ordered_slab_lists_ is not empty");
 
@@ -135,6 +146,8 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class, breakdown
         for (uint32_t i = 0; i < got; i++) {
             slabs[i]->set_size_class(size_class);
             ordered_slab_lists_[size_class].push_back(slabs[i]);
+            memset(slabs[i]->get_start_addr(), 0, slabs[i]->get_num_pages() * page_size_);
+            // common::info("Add slab %lx", slabs[i]->get_start_addr());
         }
 
         // 3. Update last_positions_[size_class]

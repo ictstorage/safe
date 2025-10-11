@@ -7,138 +7,209 @@ import server_coor
 import time
 
 all_threads_count = 48
-def run_experiments(degraded=False):
+print_output = False
+def run_experiments(workload_idx, degraded=False):
     # Configuration
-    local_capacity = '5GiB'
-    object_amount = '10GiB'
-    application_threads_num = 40
+    application_threads_num = 32
     evicting_threads_num = 8
     filtering_threads_num = 4
-    gc_threads_num = 8
+    gc_threads_num = 4
 
-    object_sizes = ['512B', '1KiB', '2KiB', '4KiB', '8KiB', '16KiB', '32KiB', '64KiB', '128KiB', '256KiB']
-    baselines = ['Non-FT', 'EC-Cache', 'Carbink', 'SAFE']
+    baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
+    # baselines = ['EC-Cache', 'EC-Cache-degraded']
+    # baselines = ['SAFE', 'SAFE-degraded']
+    # baselines = ['EC-Cache', 'SAFE']
+    # # baselines = ['Carbink']
+    # baselines = ['Non-FT', 'EC-Cache-degraded']
+    # baselines = ['EC-Cache']
+
+    object_sizes = ['256B', '512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB', '32KiB', '64KiB', '128KiB', '256KiB']
+    object_sizes = ['256B']
     config = {}
-    config[baselines[0]] = {
-        'local_capacity': local_capacity,
+    config ['Non-FT'] = {
+        'granularity' : 'object',
+        'if_non_ft' : 'non-ft',
     }
+
+    config['SAFE-degraded'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '8KiB',
+        'degraded' : True
+    }
+
+    config['EC-Cache'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '256B'
+    }
+    config['EC-Cache-degraded'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+    }
+    config['Carbink'] = {
+        'granularity' : 'slab',
+        'if_defrag' : False,
+        'rm_cmpct_num' : str(gc_threads_num)
+    }
+    config['Carbink-degraded'] = {
+        'granularity' : 'slab',
+        'if_defrag' : False,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'degraded' : True
+    }
+    config['SAFE'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '8KiB'
+    }
+
+    config['SAFE-degraded'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '8KiB',
+        'degraded' : True
+    }
+
+    config['EC-Cache'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '256B'
+    }
+    config['EC-Cache-degraded'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '256B',
+        'degraded': True
+    }
+
     # Base command parts (excluding -z and --border)
     base_command_parts = [
         "numactl", "--cpunodebind=0", "--membind=0",
-        "./build_release/test/swap/test_sc_and_cc",
-        "-c", "1GiB", "-r", "300GiB", "-g", "object",
-        "--defrag", "--rm_cmpct_num", "4"
+        "./build_release/test/swap/skewed_access",
     ]
 
-    if degraded:
-        base_command_parts.append("--degraded")
+    # if degraded:
+    #     base_command_parts.append("--degraded")
 
     print("[EXP]Starting experiments...")
     print("=" * 40)
 
     results_summary = []
 
-    for baseline in baselines:
-        command = ""
-        print(f"[EXP]")
-        try:
-            # Start the MN runtime on the remote server
-            start_all_mn_runtime(1)
-            time.sleep(2)
-            print("[EXP]MN runtime started successfully.")
-            print(f"[EXP]Executing: {' '.join(command_to_run)}")
+    for size in object_sizes:
+        local_capacity = 2.5 * 1024 * 1024 * 1024
+        # Covert to MiB string
+        local_capacity_mib_str = f"{int(local_capacity / (1024 * 1024))}MiB"
 
-            # Execute the command
-            # capture_output=True to get stdout/stderr in result object
-            # text=True to decode output as string (UTF-8 by default)
-            # check=False to manually handle non-zero exit codes, otherwise it raises CalledProcessError
-            process = subprocess.run(command_to_run, capture_output=True, text=True, check=False)
+        for baseline in baselines:
+            command = base_command_parts.copy()
+            # Add baseline-specific parameters
+            command += ["-c", local_capacity_mib_str]
+            command += ["-r", "300GiB"]
+            command += ["-g", config[baseline]['granularity']]
+            command += ["-z", size]
+            command += ["-t", str(application_threads_num)]
+            command += ["--evictor_num", str(evicting_threads_num)]
+            if size == '256B':
+                command += ["--min_evicting_size", "8"]
+            if 'if_defrag' in config[baseline] and config[baseline]['if_defrag']:
+                command.append("--defrag")
+            if 'rm_cmpct_num' in config[baseline]:
+                command += ["--rm_cmpct_num", config[baseline]['rm_cmpct_num']]
+            if 'border' in config[baseline]:
+                command += ["--border", config[baseline]['border']]
+            if 'if_non_ft' in config[baseline]:
+                command += ["--non-ft"]
+            if 'degraded' in config[baseline]:
+                command += ["--degraded"]
+            print(f"[EXP]: command for baseline '{baseline}': {' '.join(command)}")
+            try:
+                # Start the MN runtime on the remote server
+                start_all_mn_runtime(1)
+                time.sleep(2)
+                print("[EXP]MN runtime started successfully.")
+                print(f"[EXP]Executing: {' '.join(command)}")
 
-            # Print the command's full stdout and stderr to the console
-            # Showing what the experiment produced.
-            # if process.stdout:
-            #     print("--- Experiment STDOUT ---")
-            #     print(process.stdout.strip())
-            #     print("--- End of STDOUT ---")
-            
-            if process.stderr:
-                print("--- Experiment STDERR ---")
-                print(process.stderr.strip())
-                print("--- End of STDERR ---")
+                # Execute the command
+                # capture_output=True to get stdout/stderr in result object
+                # text=True to decode output as string (UTF-8 by default)
+                # check=False to manually handle non-zero exit codes, otherwise it raises CalledProcessError
+                process = subprocess.run(command, capture_output=True, text=True, check=False)
 
-            if process.returncode != 0:
-                print(f"[EXP]Warning: Command exited with code {process.returncode}")
-                # print current time
-                print(f"[EXP]Current time: {subprocess.run(['date'], capture_output=True, text=True).stdout.strip()}")
-                # Store error information for this run
+                # Print the command's full stdout and stderr to the console
+                # Showing what the experiment produced.
+                if print_output and process.stdout:
+                    print("--- Experiment STDOUT ---")
+                    print(process.stdout.strip())
+                    print("--- End of STDOUT ---")
+                
+                if process.stderr:
+                    print("--- Experiment STDERR ---")
+                    print(process.stderr.strip())
+                    print("--- End of STDERR ---")
+
+                # Extract throughput from stdout
+                throughput = None
+                for line in process.stdout.splitlines():
+                    # Search if the line contains word "FINAL" and "throughput"
+                    if "[FINAL]" in line and "Throughput" in line:
+                        # Extract the throughput value splitting by spaces
+                        # and taking the last part
+                        throughput_value_str = line.split()[-2]
+                        try:
+                            throughput = float(throughput_value_str)
+                            print(f"[EXP]Extracted throughput: {throughput:.2f} kops")
+                            results_summary.append({
+                                "system": baseline,
+                                "size" : size,
+                                "throughput_kops": throughput
+                            })
+                            break # Assuming one [FINAL] line per run, or the first one is desired
+                        except ValueError:
+                            print(f"[EXP]Error: Could not convert throughput '{throughput_value_str}' to float.")
+                            results_summary.append({
+                                "system": baseline,
+                                "size" : size,
+                                "throughput_kops": "Conversion Error"
+                            })
+                            break
+                
+                if throughput is None: # If loop finished without finding the throughput line
+                    print("[EXP]Warning: Throughput line not found in output.")
+                    results_summary.append({
+                        "system": baseline,
+                        "ratio" : ratio,
+                        "throughput_kops": "Not found"
+                    })
+
+            except FileNotFoundError:
+                print(f"[EXP]Error: Command '{command_to_run[0]}' or script '{command_to_run[3]}' not found.")
+                sys.exit("Exiting due to FileNotFoundError.") # Critical error, stop all tests
+            except Exception as e:
+                print(f"[EXP]An unexpected error occurred while running/processing")
                 results_summary.append({
-                    "object_size": obj_size,
-                    "border": b_val,
-                    "throughput_kops": f"Command Error (code {process.returncode})"
+                    "system": baseline,
+                    "size" : size,
+                    "throughput_kops": f"Script Error: {type(e).__name__}"
                 })
-                print("-" * 40)
-                # # Exit the experiment
-                # kill_all_mn_runtime(1)
-                # print("[EXP]MN runtime killed successfully.")
-                # exit(0)
-
             
-            # Extract throughput from stdout
-            throughput = None
-            for line in process.stdout.splitlines():
-                # Search if the line contains word "FINAL" and "throughput"
-                if "[FINAL]" in line and "Throughput" in line:
-                    # Extract the throughput value splitting by spaces
-                    # and taking the last part
-                    throughput_value_str = line.split()[-2]
-                    try:
-                        throughput = float(throughput_value_str)
-                        print(f"[EXP]Extracted throughput: {throughput:.2f} kops")
-                        results_summary.append({
-                            "object_size": obj_size,
-                            "border": b_val,
-                            "throughput_kops": throughput
-                        })
-                        break # Assuming one [FINAL] line per run, or the first one is desired
-                    except ValueError:
-                        print(f"[EXP]Error: Could not convert throughput '{throughput_value_str}' to float.")
-                        results_summary.append({
-                            "object_size": obj_size,
-                            "border": b_val,
-                            "throughput_kops": "Conversion Error"
-                        })
-                        break
-            
-            if throughput is None: # If loop finished without finding the throughput line
-                print("[EXP]Warning: Throughput line not found in output.")
-                results_summary.append({
-                    "object_size": obj_size,
-                    "border": b_val,
-                    "throughput_kops": "Not found"
-                })
-
-        except FileNotFoundError:
-            print(f"[EXP]Error: Command '{command_to_run[0]}' or script '{command_to_run[3]}' not found.")
-            print("[EXP]Please ensure 'numactl' is installed and './build/test/swap/test_sc_and_cc' exists at the correct path relative to where this script is run.")
-            sys.exit("Exiting due to FileNotFoundError.") # Critical error, stop all tests
-        except Exception as e:
-            print(f"[EXP]An unexpected error occurred while running/processing for object_size={obj_size}, border={b_val}: {e}")
-            results_summary.append({
-                "object_size": obj_size,
-                "border": b_val,
-                "throughput_kops": f"Script Error: {type(e).__name__}"
-            })
-        
-        print("-" * 40)
+            print("-" * 40)
 
     # Print the final summary of results
     print("\n" + "=" * 10 + " FINAL RESULTS SUMMARY " + "=" * 10)
     if results_summary:
         # Determine column widths for prettier printing
-        obj_size_width = max(len("Object Size"), max((len(r["object_size"]) for r in results_summary), default=0))
-        border_width = max(len("Border"), max((len(r["border"]) for r in results_summary), default=0))
+        system_width = max(len(baselines), max((len(r["system"]) for r in results_summary), default=0))
+        ratio_width = 1
         
-        header = f"{'Object Size':<{obj_size_width}} | {'Border':<{border_width}} | Throughput"
+        header = f"{'system':<{system_width}} | {'size':<{ratio_width}} | throughput(kops)"
         print(header)
         print("-" * len(header))
 
@@ -146,10 +217,10 @@ def run_experiments(degraded=False):
             throughput_display = res['throughput_kops']
             if isinstance(throughput_display, float):
                 # Format float to 2 decimal places
-                print(f"{res['object_size']:<{obj_size_width}} | {res['border']:<{border_width}} | {throughput_display:.2f} kops")
+                print(f"{res['system']:<{system_width}} | {res['size']:<{ratio_width}} | {throughput_display:.2f} kops")
             else: 
                 # Handle strings like "Not found", "Error", etc.
-                print(f"{res['object_size']:<{obj_size_width}} | {res['border']:<{border_width}} | {throughput_display}")
+                print(f"{res['system']:<{system_width}} | {res['size']:<{ratio_width}} | {throughput_display}")
     else:
         print("No experiments were run or no results were collected.")
 
@@ -157,12 +228,12 @@ def run_experiments(degraded=False):
     print("All experiments finished.")
 
 if __name__ == "__main__":
-    degraded = True
-    if len(sys.argv) > 1 and sys.argv[1] == "--no-degraded":
+    degraded = False
+    if len(sys.argv) > 1 and sys.argv[1] == "--degraded":
         degraded = False
         print("[EXP]Running experiments without degraded mode.")
     else:
-        print("[EXP]Running experiments with degraded mode.")
+        print("[EXP]Running experiments without degraded mode.")
     c = server_coor.Coordinator()
     exc = True# Set to True if you want to use exclusive lock
     # if you want to wait for the lock, use c.lock instead
@@ -170,10 +241,16 @@ if __name__ == "__main__":
     if c.trylock(server_list, is_exclusive=exc):
         try:
             # do your experiment
-            run_experiments(degraded)
+            run_experiments(2, degraded)
+            # kill_all_mn_runtime(1)
+            # run_experiments(1, degraded)
         except:
             print("An error occurred during the experiments.")
+            # print the exception message
+            import traceback
+            traceback.print_exc()
         finally:
             c.unlock(server_list, is_exclusive=exc)
     else:
         print("failed to acquire server_coordinator's lock")
+    kill_all_mn_runtime(1)

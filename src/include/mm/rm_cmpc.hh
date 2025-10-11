@@ -4,6 +4,7 @@ Remote Memory Compaction (rm_cmpc.hh)
 #ifndef MM_RM_CMP_HH
 #define MM_RM_CMP_HH
 
+#include "common/bitmap.hh"
 #include "mm/pageheap.hh"
 #include "mm/slab.hh"
 #include "swap/ec_stripe.hh"
@@ -16,6 +17,27 @@ namespace mm {
 uint64_t get_remote_memory_compaction_amount();
 uint64_t debug_get_remote_memory_gc();
 struct CalcDeltaContext;
+extern std::atomic<uint64_t> cpu_time;
+extern std::atomic<uint64_t> network_used;
+
+struct MergeRPC {
+    bool if_send_parity;
+    int object_size;
+    int object_num_per_slab;
+    uint64_t main_start;
+    uint64_t frag_start;
+    uint64_t bitmap_main[16];
+    uint64_t bitmap_frag[16];
+    uint64_t buffers[2];
+    uint64_t lkey[2];
+    uint64_t buffer_on_parity[2];
+    uint64_t rkey[2];
+};
+
+struct DoneMerge {
+    std::vector<int> idxs;
+    std::vector<uint64_t> pointers;
+};
 
 class RemoteMemoryCompaction {
 public:
@@ -38,11 +60,13 @@ private:
     void merge_two_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2);
     void merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe1, ec::SlabStripe *stripe2);
     uint64_t remote_memory_compact_and_defrag(int size_class);
+    void send_merge_rpc(int node_id, MergeRPC merge_rpc);
     std::vector<PageHeap *> remote_pageheaps_;
     // Local buffer for XOR calculation and Parity  calculation
     std::queue<Slab *> buffer_slabs;
     int max_buffer_slabs_ = 10; // Maximum number of 256KiB slabs in the buffer
-    bool rpc_compact = false;
+    // bool rpc_compact = false;
+    bool rpc_compact = true;
     bool defrag_ = false;
     Slab *remote_buffer[ec::ec_m][ec::ec_p];
 };
