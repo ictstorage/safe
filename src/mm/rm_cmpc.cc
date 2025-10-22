@@ -53,7 +53,7 @@ void set_border_size_class(int border_size) {
         cmpt_border_size_class_ = size_map.get_size_class(border_size);
     }
 }
-static inline int coding_method(int size_class) {
+static inline int coding_method_rm(int size_class) {
     if (size_class < cmpt_border_size_class_) {
         return 1;
     }
@@ -1347,7 +1347,7 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
 }
 
 uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class) {
-    int coding_method_ = coding_method(size_class); // 0 for self-coding, 1 for cross-coding
+    int coding_method_ = coding_method_rm(size_class); // 0 for self-coding, 1 for cross-coding
     int split_size_class = mm::size_map.get_size_class(mm::size_map.class_to_size(size_class) / ec::ec_k);
     // Step 0: Lock using size_class stripe list, switch to stand-by stripe list
     if (coding_method_ == 0) {
@@ -1362,29 +1362,31 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
     // Batch remove all empty stripes in the current size class
     uint64_t amount_ = 0;
     std::vector<ec::SlabStripe *> empty_stripes;
-    int empty_stripe_num = 0;
-    if (coding_method_ == 0) {
-        ec::slab_stripe_lists_sc_->batch_remove_empty_stripes(split_size_class, empty_stripes);
-    } else {
-        ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
-    }
-    empty_stripe_num = empty_stripes.size();
-    for (auto stripe : empty_stripes) {
-        if (remote_memory_compaction_stop) {
-            return amount_;
-        }
-        DEBUG_ASSERT(stripe != nullptr, "Stripe should not be null");
-        // common::info("Release empty stripe 1: %lu", stripe->get_stripe_id());
-        release_stripe_directly(stripe);
+    int empty_stripe_num = 1001;
+    while (empty_stripe_num > 1000) {
+        empty_stripes.clear();
         if (coding_method_ == 0) {
-            amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
-            // debug_remote_memory_gc += mm::size_map.class_to_pages(split_size_class) * ec::ec_m;
-            debug_remote_memory_gc += 1;
+            ec::slab_stripe_lists_sc_->batch_remove_empty_stripes(split_size_class, empty_stripes);
         } else {
-            amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+            ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
+        }
+        empty_stripe_num = empty_stripes.size();
+        for (auto stripe : empty_stripes) {
+            if (remote_memory_compaction_stop) {
+                return amount_;
+            }
+            DEBUG_ASSERT(stripe != nullptr, "Stripe should not be null");
+            // common::info("Release empty stripe 1: %lu", stripe->get_stripe_id());
+            release_stripe_directly(stripe);
+            if (coding_method_ == 0) {
+                amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                // debug_remote_memory_gc += mm::size_map.class_to_pages(split_size_class) * ec::ec_m;
+                debug_remote_memory_gc += 1;
+            } else {
+                amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+            }
         }
     }
-
     std::vector<ec::FIND_MERGE_ABLE_STRIPE_RESULT_INFO> mergeable_stripes;
     int max_batch_num = 32;
     while (true) {

@@ -173,7 +173,7 @@ public:
 
     void set_stripe_holes(int index) {
         if (index < 0 || index >= ec_k) {
-            common::error("SlabStripe: index out of range");
+            common::error("SlabStripe: index out of range: %d", index);
             DEBUG_PANIC("SlabStripe: index out of range");
             return;
         }
@@ -396,6 +396,8 @@ public:
         num_size_classes_ = num_size_classes;
         for (int i = 0; i < num_size_classes; i++) {
             sc_lists_.push_back(PerSizeClassStripList());
+            gc_ing.push_back(new std::atomic<int>(0));
+            gc_ing[i]->store(0);
         }
     }
     ~SlabStripeListsFineLock(){}
@@ -431,7 +433,7 @@ private:
             PerSizeClassStripList() {
                 delta_stripe_num = new std::atomic<int>(0);
             }
-            ~PerSizeClassStripList() {}
+            // ~PerSizeClassStripList() {}
 
             SlabStripeList delta_list;
             SlabStripeList global_list;
@@ -441,6 +443,7 @@ private:
     std::vector<PerSizeClassStripList> sc_lists_;
     int num_size_classes_;
     int max_try_times = 64; // From MESH paper
+    std::vector<std::atomic<int>*> gc_ing;
 };
 
 } // namespace ec

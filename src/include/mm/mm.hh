@@ -20,11 +20,19 @@
 
 namespace mm {
 
-#define THRESHOLD 0.88
+#define THRESHOLD 0.92
 
 extern PageHeap *l_pageheap;
 extern std::vector<PageHeap *> r_pageheaps;
 extern thread_local ThreadSlabCache *l_thread_slab_cache;
+
+enum CodingMethod {
+    CROSS_CODING = 0,
+    SELF_CODING = 1,
+    SELF_CODING_ASYNC = 2,
+    CROSS_CODING_ASYNC = 3,
+    NON_FT = 4,
+};
 
 uint64_t debug_get_evict_alloc_num();
 uint64_t debug_get_evict_slab_num();
@@ -32,6 +40,7 @@ uint64_t debug_get_evict_release_slab_num();
 uint64_t debug_get_remove_slab_num();
 uint64_t get_evict_amount();
 uint64_t get_evict_time();
+CodingMethod coding_method(int size_class);
 
 // Add new slab to slabid_to_slab_map
 void add_slab_to_map(uint64_t slab_id, Slab *slab);
@@ -117,25 +126,29 @@ static inline void statistics_remote_usage_lists() {
         uint64_t unreleased_amount_ = 0;
         uint64_t parity_amount_ = 0;
         // Judge if this size class is self-coding
-        // TODO: make this decision based on the actual coding method used
-        if (true) {
+        auto code = coding_method(i);
+        if (code == CodingMethod::SELF_CODING || code == CodingMethod::SELF_CODING_ASYNC) {
             auto split_size_class = mm::size_map.get_size_class(mm::size_map.class_to_size(i) / ec::ec_k);
-            ec::slab_stripe_lists_sc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
+            ec::slab_stripe_lists_sc_->statistics_stripe_holes(split_size_class, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
         } else {
             ec::slab_stripe_lists_cc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_);
         }
         if (data_amount_ == 0 && holes_amount_ == 0 && frag_amount_ == 0 && unreleased_amount_ == 0) {
             continue; // Skip empty size classes
         }
-        common::info("Object size: %lu, Slab size: %lu, Data ratio: %f, Parity ratio: %f, Holes ratio: %f, Frag ratio: %f, Unreleased ratio: %f",
-                    size_map.class_to_size(i), size_map.class_to_pages(i) * page_size_,
-                    (double)data_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
-                    (double)parity_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
-                    (double)holes_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
-                    (double)frag_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
-                    (double)unreleased_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_));
-        common::info("Data Amount: %lu, Holes Amount: %lu, Frag Amount: %lu, Unreleased Amount: %lu, Parity Amount: %lu",
-                    data_amount_, holes_amount_, frag_amount_, unreleased_amount_, parity_amount_);
+        if (code == CodingMethod::NON_FT) {
+            holes_amount_ = 0;
+            parity_amount_ = 0;
+        }
+        // common::info("Object size: %lu, Slab size: %lu, Data ratio: %f, Parity ratio: %f, Holes ratio: %f, Frag ratio: %f, Unreleased ratio: %f",
+        //             size_map.class_to_size(i), size_map.class_to_pages(i) * page_size_,
+        //             (double)data_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+        //             (double)parity_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+        //             (double)holes_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+        //             (double)frag_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_),
+        //             (double)unreleased_amount_ / (data_amount_ + holes_amount_ + frag_amount_ + parity_amount_ + unreleased_amount_));
+        // common::info("Data Amount: %lu, Holes Amount: %lu, Frag Amount: %lu, Unreleased Amount: %lu, Parity Amount: %lu",
+                    // data_amount_, holes_amount_, frag_amount_, unreleased_amount_, parity_amount_);
         total_data_amount += data_amount_;
         total_parity_amount += parity_amount_;
         total_holes_amount += holes_amount_;
@@ -144,6 +157,7 @@ static inline void statistics_remote_usage_lists() {
     }
     common::info("Total Data Amount: %lu, Total Holes Amount: %lu, Total Frag Amount: %lu, Total Unreleased Amount: %lu, Total Parity Amount: %lu",
                 total_data_amount, total_holes_amount, total_frag_amount, total_unreleased_amount, total_parity_amount);
+    common::info("[Usage] Data: %lu, Parity: %lu, Frag: %lu, Total: %lu", total_data_amount, total_parity_amount, total_frag_amount + total_holes_amount, total_data_amount + total_frag_amount + total_holes_amount + total_parity_amount);
     // Ratio of total data, holes, frag, unreleased and parity
     common::info("Total Data Ratio: %f, Total Parity Ratio: %f, Total Holes Ratio: %f, Total Frag Ratio: %f",
                 (double)total_data_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount),

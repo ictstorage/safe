@@ -60,7 +60,8 @@ public:
     // Evicting
     //===================================================================
     int evict_threads_num = 4;
-    int min_evicting_size = 256;
+    // int min_evicting_size = 256;
+    int min_evicting_size = 8;
     int border_size = INT_MAX;
     //===================================================================
 

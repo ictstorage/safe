@@ -16,38 +16,21 @@ def run_experiments(workload_idx, degraded=False):
     gc_threads_num = 4
 
     baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    # baselines = ['EC-Cache', 'EC-Cache-degraded']
+    baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
+    # baselines = ['Non-FT', 'Carbink', 'Carbink-degraded']
+    # baselines = ['Non-FT']
     # baselines = ['SAFE', 'SAFE-degraded']
-    # baselines = ['EC-Cache', 'SAFE']
-    # # baselines = ['Carbink']
-    # baselines = ['Non-FT', 'EC-Cache-degraded']
-    # baselines = ['EC-Cache']
+    # baselines = ['EC-Cache', 'Carbink']
 
-    object_sizes = ['256B', '512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB', '32KiB', '64KiB', '128KiB', '256KiB']
-    object_sizes = ['256B']
+    object_sizes = ['256B', '512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB', '32KiB']
+    # object_sizes = ['256B', '512B']
+    object_sizes = ['16KiB']
+    # object_sizes = ['8KiB']
+    # object_sizes = ['512B']
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
         'if_non_ft' : 'non-ft',
-    }
-
-    config['SAFE-degraded'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '8KiB',
-        'degraded' : True
-    }
-
-    config['EC-Cache'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '256B'
-    }
-    config['EC-Cache-degraded'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
     }
     config['Carbink'] = {
         'granularity' : 'slab',
@@ -79,13 +62,13 @@ def run_experiments(workload_idx, degraded=False):
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '256B'
+        'border' : '32B'
     }
     config['EC-Cache-degraded'] = {
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '256B',
+        'border' : '32B',
         'degraded': True
     }
 
@@ -104,7 +87,8 @@ def run_experiments(workload_idx, degraded=False):
     results_summary = []
 
     for size in object_sizes:
-        local_capacity = 2.5 * 1024 * 1024 * 1024
+        # local_capacity = 2.5 * 1024 * 1024 * 1024
+        local_capacity = 5 * 1024 * 1024 * 1024 / 4
         # Covert to MiB string
         local_capacity_mib_str = f"{int(local_capacity / (1024 * 1024))}MiB"
 
@@ -171,7 +155,6 @@ def run_experiments(workload_idx, degraded=False):
                                 "size" : size,
                                 "throughput_kops": throughput
                             })
-                            break # Assuming one [FINAL] line per run, or the first one is desired
                         except ValueError:
                             print(f"[EXP]Error: Could not convert throughput '{throughput_value_str}' to float.")
                             results_summary.append({
@@ -179,7 +162,8 @@ def run_experiments(workload_idx, degraded=False):
                                 "size" : size,
                                 "throughput_kops": "Conversion Error"
                             })
-                            break
+                    if "[Latency]" in line:
+                        print(f"[EXP]Baseline: {baseline}, Size: {size}, {line.strip()}")
                 
                 if throughput is None: # If loop finished without finding the throughput line
                     print("[EXP]Warning: Throughput line not found in output.")
@@ -242,8 +226,6 @@ if __name__ == "__main__":
         try:
             # do your experiment
             run_experiments(2, degraded)
-            # kill_all_mn_runtime(1)
-            # run_experiments(1, degraded)
         except:
             print("An error occurred during the experiments.")
             # print the exception message

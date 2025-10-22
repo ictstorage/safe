@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <vector>
 #include <thread>
+#include <algorithm>
 
 uint64_t cap;
 std::atomic<uint64_t> memory_usage(0);
@@ -28,10 +29,12 @@ std::atomic<uint64_t> memory_usage(0);
 volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 pthread_barrier_t barrier;
+int record_lat = 0;
+std::vector<std::vector<uint64_t>> lats;
 
 class ZipfGenerator {
 public:
-    ZipfGenerator(int n, double alpha = 0.99) 
+    ZipfGenerator(int n, double alpha)
         : n(n), alpha(alpha), gen(std::random_device{}()) {
         double harmonic = 0.0;
         for (int i = 1; i <= n; ++i) {
@@ -91,6 +94,7 @@ void test_func(int tid, int threads_num, int obj_size) {
     }
     pthread_barrier_wait(&barrier);
     ZipfGenerator zipf(obj_nums, 0.99);
+    // ZipfGenerator zipf(obj_nums, 0.9);
     if (tid == 0) {
         safe::start_eval(); // Used for breakdown and analysis
         start_time = std::chrono::system_clock::now();
@@ -102,6 +106,7 @@ void test_func(int tid, int threads_num, int obj_size) {
         int idx = zipf.generate();
         auto ptr = object_ptrs[idx];
         if (ptr != nullptr) {
+            auto start = std::chrono::system_clock::now();
             // Reference the object
             auto obj = ptr;
             auto ptr = obj->dereference();
@@ -112,6 +117,11 @@ void test_func(int tid, int threads_num, int obj_size) {
                 // return;
             }
             obj->cancel_dereference();
+            auto end = std::chrono::system_clock::now();
+            if (record_lat) {
+                auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+                lats[tid].push_back(duration);
+            }
             dereference_count++;
         }
     }
@@ -133,6 +143,7 @@ int main(int argc, char **argv) {
 
     // Start threads to test
     std::vector<std::thread> threads;
+    lats.resize(threads_num);
     for (int i = 0; i < threads_num; i++) {
         threads.push_back(std::thread(test_func, i, threads_num, obj_size));
     }
@@ -140,7 +151,7 @@ int main(int argc, char **argv) {
     volatile int reporter_termination = 0;
 
     // Start a thread to report memory usage
-    std::thread reporter([&reporter_termination]() {
+    std::thread reporter([&reporter_termination, threads_num]() {
         uint64_t last_progress = 0;
         while (reporter_termination == 0) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -161,7 +172,30 @@ int main(int argc, char **argv) {
             common::info("Dereference throughput: %f kops", bandwidth);
             mm::l_pageheap->print_breakdown();
             if (duration.count() > 60 * 1000) {
+                exit_flag = 1;
+                usleep(100000);
                 common::info("[FINAL] Throughput: %f kops", bandwidth);
+                safe::dump_breakdown();
+                if (record_lat) {
+                    std::vector<uint64_t> all_lats;
+                    for (int i = 0; i < threads_num; i ++) {
+                        all_lats.insert(all_lats.end(), lats[i].begin(), lats[i].end());
+                    }
+                    common::info("Total latencies recorded: %lu", all_lats.size());
+                    // Sort the latencies
+                    std::sort(all_lats.begin(), all_lats.end());
+                    // Print mean, median, 99th, 99.9th, 99.99th percentile latencies
+                    auto mean = 0.0;
+                    for (auto lat : all_lats) {
+                        mean += lat;
+                    }
+                    mean /= all_lats.size();
+                    auto p50 = all_lats[all_lats.size() / 2];
+                    auto p90 = all_lats[all_lats.size() * 9 / 10];
+                    auto p99 = all_lats[all_lats.size() * 99 / 100];
+                    auto p999 = all_lats[all_lats.size() * 999 / 1000];
+                    common::info("[Latency] (ns), mean: %f, p50: %lu, p90: %lu, p99: %lu, p99.9: %lu", mean, p50, p90, p99, p999);
+                }
                 exit(0);
             }
         }

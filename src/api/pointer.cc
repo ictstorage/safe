@@ -1352,14 +1352,15 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
         if (slab_remote->is_empty()) {
             // auto __slab = mm::find_slab_and_remove(remote_slab_id);
             // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
+            auto stripe = reinterpret_cast<ec::SlabStripe*>(slab_remote->get_stripe());
+            // Set Stripe Hole
+            if (stripe) {
+                stripe->set_stripe_holes(remote_node_id);
+            }
+            // DEBUG_ASSERT(stripe, "Stripe should not be null");
             if (RELEASE_SLAB_ON_SWAPPING){
                 // Release the slab to page heaps
                 mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
-            } else {
-                // Set Stripe Hole
-                auto stripe = reinterpret_cast<ec::SlabStripe*>(slab_remote->get_stripe());
-                DEBUG_ASSERT(stripe, "Stripe should not be null");
-                stripe->set_stripe_holes(slab_remote->get_node_id());
             }
         }
     }
@@ -1678,11 +1679,6 @@ void RemotablePointer::fetch_remote_slab_degraded(uint64_t remote_slab_id,
         }
         return;
     }
-    #if (BREAKDOWN_EXP)
-        auto end_get_slab = std::chrono::high_resolution_clock::now();
-        auto duration_get_slab = std::chrono::duration_cast<std::chrono::nanoseconds>(end_get_slab - start_get_slab);
-        breakdown.get_slab += duration_get_slab.count();
-    #endif
 
     // Wait slab status to be REMOTE
     while (true) {
@@ -1837,10 +1833,6 @@ void RemotablePointer::fetch_remote_slab_degraded(uint64_t remote_slab_id,
                 complete_num++;
             }
         }
-        #if (BREAKDOWN_EXP)
-            auto end_transfer = std::chrono::high_resolution_clock::now();
-            breakdown.slab_transfer += std::chrono::duration_cast<std::chrono::nanoseconds>(end_transfer - start_transfer).count();
-        #endif
         // Do EC
         u_char *recov[ec::ec_k];
         u_char *corrupted[1];
@@ -2251,9 +2243,22 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                 auto coding_method = mm::coding_method(size_class_);
                 #if (BREAKDOWN_EXP)
                 if (eval) {
-                    if_remote_access = 1;
+                    if_remote_access = 1; // used for breakdown
                 }
-                if (coding_method == mm::CodingMethod::CROSS_CODING) {
+                if (coding_method == mm::CodingMethod::CROSS_CODING || coding_method == mm::CodingMethod::CROSS_CODING_ASYNC) {
+                    while (true) {
+                        if (pointer_exit_flag) {
+                            common::info("Exit flag set, exit dereference");
+                            return nullptr;
+                        }
+                        auto start_pointer_ctnt= _rp;
+                        auto access_bit_ctnt = start_pointer_ctnt | access_mask;
+                        auto cas_res = cas_pointer(start_pointer_ctnt, access_bit_ctnt);
+                        if (cas_res) {
+                            break;
+                            _rp = access_bit_ctnt;
+                        }
+                    }
                     uint32_t offset = get_object_slot(_rp);
                     uint64_t slab_id = _rp & slab_id_mask;
                     if (is_degraded_read()) {
@@ -2269,6 +2274,20 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                         fetch_remote_object_self_coding(stripe_id, start, remote_dereference_timeout, breakdown);
                     }
                 } else if (coding_method == mm::CodingMethod::SELF_CODING_ASYNC) {
+                    // Set A bit
+                    while (true) {
+                        if (pointer_exit_flag) {
+                            common::info("Exit flag set, exit dereference");
+                            return nullptr;
+                        }
+                        auto start_pointer_ctnt= _rp;
+                        auto access_bit_ctnt = start_pointer_ctnt | access_mask;
+                        auto cas_res = cas_pointer(start_pointer_ctnt, access_bit_ctnt);
+                        if (cas_res) {
+                            break;
+                            _rp = access_bit_ctnt;
+                        }
+                    }
                     ec::stripe_id_t stripe_id = _rp & stripe_id_mask;
                     int idx = get_object_slot(_rp);
                     if (is_degraded_read()) {
@@ -2278,7 +2297,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     }
                 }
                 #else
-                if (coding_method == mm::CodingMethod::CROSS_CODING || coding_method == mm::CodingMethod::NON_FT) {
+                if (coding_method == mm::CodingMethod::CROSS_CODING || coding_method == mm::CodingMethod::NON_FT || coding_method == mm::CodingMethod::CROSS_CODING_ASYNC) {
                     // Set A bit
                     while (true) {
                         if (pointer_exit_flag) {
@@ -2344,6 +2363,8 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     } else {
                         fetch_remote_object_self_coding_with_slab_stripe(stripe_id, idx, start, remote_dereference_timeout);
                     }
+                } else {
+                    DEBUG_PANIC("");
                 }
                 #endif
             }

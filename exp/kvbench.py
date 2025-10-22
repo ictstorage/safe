@@ -8,28 +8,32 @@ import time
 
 all_threads_count = 48
 print_output = False
+# print_output = True
+wait_time = 0
 def run_experiments(workload_idx, degraded=False):
     # Configuration
     application_threads_num = 32
     evicting_threads_num = 8
     filtering_threads_num = 4
     gc_threads_num = 4
+    lats = []
+    usage = []
 
-    baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    baselines = ['SAFE-degraded', 'EC-Cache-degraded']
+    baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded', 'SAFE-12KiB']
+    # baselines = ['Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
+    # baselines = ['Carbink', 'Carbink-degraded']
+    # baselines = ['EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
+    # baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
+    # baselines = ['Non-FT']
     # baselines = ['SAFE', 'SAFE-degraded']
-    # baselines = ['Carbink-degraded']
-    baselines = ['Non-FT', 'Non-FT', 'Non-FT', 'Non-FT', 'Non-FT']
     workloads = ['third-party/twitter_trace/cluster6-50m',
                  'third-party/twitter_trace/cluster8-50m',
                  'third-party/twitter_trace/cluster9-50m']
-    workloads_amount = [450 * 1024 * 1024, 600 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
-    workload_use = 0
-    # workload_use = workload_idx # index to workloads and workloads_amount
+    workloads_amount = [450 * 1024 * 1024, 550 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
+    # workload_use = 0
+    workload_use = workload_idx # index to workloads and workloads_amount
     ratios = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] # 9 points
-    ratios = [0.3, 0.4] # 9 points
-    # ratios = [0.9] # 9 points
-    # ratios = [0.3, 0.4, 0.5, 0.6, 0.7] # 9 points
+    # ratios = [0.5, 0.6, 0.7, 0.8] # 9 points
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
@@ -51,6 +55,13 @@ def run_experiments(workload_idx, degraded=False):
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
         'border' : '8KiB'
+    }
+
+    config['SAFE-12KiB'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '12KiB'
     }
 
     config['SAFE-degraded'] = {
@@ -161,7 +172,6 @@ def run_experiments(workload_idx, degraded=False):
                                 "ratio" : ratio,
                                 "throughput_kops": throughput
                             })
-                            break # Assuming one [FINAL] line per run, or the first one is desired
                         except ValueError:
                             print(f"[EXP]Error: Could not convert throughput '{throughput_value_str}' to float.")
                             results_summary.append({
@@ -169,8 +179,12 @@ def run_experiments(workload_idx, degraded=False):
                                 "ratio" : ratio,
                                 "throughput_kops": "Conversion Error"
                             })
-                            break
-                
+                    if "[Latency]" in line:
+                        print(f"[EXP]Baseline: {baseline}, Ratio: {ratio}, {line.strip()}")
+                        lats.append({'Baseline': baseline, 'Ratio': ratio, 'Latency': line.strip()})
+                    if "[Usage]" in line:
+                        print(f"[Usage]Baseline: {baseline}, Ratio: {ratio}, {line.strip()}")
+                        usage.append({'Baseline': baseline, 'Ratio': ratio, 'Usage': line.strip()})
                 if throughput is None: # If loop finished without finding the throughput line
                     print("[EXP]Warning: Throughput line not found in output.")
                     results_summary.append({
@@ -215,6 +229,14 @@ def run_experiments(workload_idx, degraded=False):
         print("No experiments were run or no results were collected.")
 
     print("=" * (len(header) if results_summary else 40))
+    with open('lat_res.txt', 'w') as f:
+        for item in lats:
+            line = f"{item['Baseline']} {item['Ratio']} {item['Latency']}\n"
+            f.write(line)
+    with open('usage_res.txt', 'w') as f:
+        for item in usage:
+            line = f"{item['Baseline']} {item['Ratio']} {item['Usage']}\n"
+            f.write(line)
     print("All experiments finished.")
 
 if __name__ == "__main__":
@@ -224,6 +246,9 @@ if __name__ == "__main__":
         print("[EXP]Running experiments without degraded mode.")
     else:
         print("[EXP]Running experiments without degraded mode.")
+    print("waiting...")
+    time.sleep(wait_time)
+    print("start")
     c = server_coor.Coordinator()
     exc = True# Set to True if you want to use exclusive lock
     # if you want to wait for the lock, use c.lock instead
@@ -231,9 +256,11 @@ if __name__ == "__main__":
     if c.trylock(server_list, is_exclusive=exc):
         try:
             # do your experiment
-            run_experiments(2, degraded)
+            # run_experiments(0, degraded)
             # kill_all_mn_runtime(1)
-            # run_experiments(1, degraded)
+            run_experiments(1, degraded)
+            kill_all_mn_runtime(1)
+            run_experiments(2, degraded)
         except:
             print("An error occurred during the experiments.")
             # print the exception message

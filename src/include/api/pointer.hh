@@ -179,6 +179,9 @@ private:
     void fetch_remote_slab(uint64_t remote_slab_id,
         std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
+    void fetch_remote_slab_degraded(uint64_t remote_slab_id,
+        std::chrono::high_resolution_clock::time_point start,
+        uint32_t remote_dereference_timeout, bool is_degraded, int failure_node_id);
 #else
     void fetch_remote_slab(uint64_t remote_slab_id,
         std::chrono::high_resolution_clock::time_point start,
@@ -204,6 +207,8 @@ private:
         void fetch_remote_object_self_coding_with_slab_stripe(ec::stripe_id_t stripe_id,
         int idx, std::chrono::high_resolution_clock::time_point start,
         uint32_t remote_dereference_timeout, RemoteDereferenceBreakDown &breakdown);
+    void fetch_remote_object_self_coding_with_slab_stripe_degraded(ec::stripe_id_t stripe_id, int idx,
+        std::chrono::high_resolution_clock::time_point start, uint32_t remote_dereference_timeout, int failure_node_id);
 #else
     void fetch_remote_object_cross_coding(uint64_t remote_slab_id, uint32_t offset,
         std::chrono::high_resolution_clock::time_point start,

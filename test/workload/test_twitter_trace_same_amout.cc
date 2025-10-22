@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <vector>
 #include <thread>
+#include <algorithm>
 
 std::atomic<uint64_t> memory_usage(0);
 std::mt19937_64 *gen;
@@ -40,83 +41,9 @@ std::vector<uint64_t> obj_deref_lats_all;
 volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 
-#define IF_RECORD_LATECY 0
 #define PAUSE_BY_TIMEOUT 0
-
-// IF_RECORD_LATENCY and PAUSE_BY_TIMEOUT only one can be enabled at the same time
-static_assert(IF_RECORD_LATECY != 1 || PAUSE_BY_TIMEOUT == 0,
-    "IF_RECORD_LATECY and PAUSE_BY_TIMEOUT cannot be enabled at the same time");
-#if IF_RECORD_LATECY
-void dump_lats() {
-    FILE *fp = fopen("obj_deref_lats.txt", "w");
-    if (fp == nullptr) {
-        common::error("Failed to open file for writing");
-        return;
-    }
-    for (auto lat : obj_deref_lats_all) {
-        fprintf(fp, "%lu\n", lat);
-    }
-    fclose(fp);
-}
-#define START_DEREF(x) \
-    std::chrono::time_point<std::chrono::high_resolution_clock> start_deref; \
-    do { \
-        start_deref = std::chrono::high_resolution_clock::now(); \
-    } while (0)
-
-#define RECORD_LATENCY(x) \
-    do { \
-        auto cur = std::chrono::high_resolution_clock::now(); \
-        auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur - start_deref); \
-        auto lat = duration.count(); \
-        obj_deref_lats.push_back(lat); \
-        if (exit_flag == 1) { \
-            record_mtx.lock(); \
-            for (auto lat : obj_deref_lats) { \
-                obj_deref_lats_all.push_back(lat); \
-            } \
-            record_mtx.unlock(); \
-            exit_thread_count++; \
-            while(true); \
-        } \
-    } while (0)
-#define EXIT_RECORD(x) \
-    do { \
-        exit_flag = 1; \
-        while (exit_thread_count.load() < safe::test_config.thread_num) { \
-            std::this_thread::sleep_for(std::chrono::milliseconds(1)); \
-        } \
-        dump_lats(); \
-        common::info("Dumped object dereference latencies"); \
-        exit(0); \
-    } while (0)
-#else
-#if PAUSE_BY_TIMEOUT
-#define START_DEREF(x) \
-    do { \
-    } while (0)
-#define RECORD_LATENCY(x) \
-    do { \
-        if (exit_flag == 1) { \
-            while(true); \
-        } \
-    } while (0)
-#define EXIT_RECORD(x) \
-    do { \
-        exit_flag = 1; \
-    } while (0)
-#else
-#define START_DEREF(x) \
-    do { \
-    } while (0)
-#define RECORD_LATENCY(x) \
-    do { \
-    } while (0)
-#define EXIT_RECORD(x) \
-    do { \
-    } while (0)
-#endif
-#endif
+int record_lat = 1;
+std::vector<std::vector<uint64_t>> lats;
 
 
 pthread_barrier_t barrier;
@@ -429,12 +356,11 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
         if (ptr != nullptr) {
             // Reference the object
             auto obj = ptr;
-            START_DEREF(obj);
+            auto start = std::chrono::system_clock::now();
             auto ptr = obj->dereference();
             if (safe::pointer_exit_flag) {
                 return;
             }
-            RECORD_LATENCY(obj);
             // Check if object value is the RemotablePointer address
             auto content = *reinterpret_cast<uint64_t*>(ptr);
             if (content != reinterpret_cast<uint64_t>(obj)) {
@@ -442,6 +368,11 @@ void test_func(int tid, int threads_num, uint64_t td_cap) {
                 return;
             }
             obj->cancel_dereference();
+            auto end = std::chrono::system_clock::now();
+            if (record_lat) {
+                auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+                lats[tid].push_back(duration);
+            }
             dereference_count++;
         } else {
             continue;
@@ -480,6 +411,7 @@ int main(int argc, char **argv) {
 
     // Start threads to test
     std::vector<std::thread> threads;
+    lats.resize(threads_num);
     for (int i = 0; i < threads_num; i++) {
         threads.push_back(std::thread(test_func, i, threads_num, td_cap));
     }
@@ -487,7 +419,7 @@ int main(int argc, char **argv) {
     volatile int reporter_termination = 0;
 
     // Start a thread to report memory usage
-    std::thread reporter([&reporter_termination]() {
+    std::thread reporter([&reporter_termination, threads_num]() {
         double final_throughput = 0.0;
         uint64_t last_progress = 0;
         while (reporter_termination == 0) {
@@ -511,24 +443,42 @@ int main(int argc, char **argv) {
             last_progress = cur_progress;
             mm::l_pageheap->print_breakdown();
             final_throughput = throughput;
-            if (duration.count() > 120 * 1000 || stop_test == 1) { // 2 minutes
-                EXIT_RECORD(0);
+            if (duration.count() > 60 * 1000 || stop_test == 1) { // 2 minutes
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
-                #if PAUSE_BY_TIMEOUT
-                    common::info("PAUSE");
-                    mm::Evicting::terminate();
-                    mm::RemoteMemoryCompaction::terminate();
-                    usleep(1000);
-                    mm::statistics_remote_usage_lists();
-                    while (true);
-                #endif
+                // common::info("PAUSE");
+                // mm::Evicting::terminate();
+                // mm::RemoteMemoryCompaction::terminate();
+                // usleep(1000);
+                // mm::statistics_remote_usage_lists();
+                // while (true);
                 exit_flag = 1;
                 safe::pointer_exit_flag = 1;
                 break;
             }
         }
         common::info("[FINAL] Throughput: %f kops", final_throughput);
+        mm::statistics_remote_usage_lists();
+        if (record_lat) {
+            std::vector<uint64_t> all_lats;
+            for (int i = 0; i < threads_num; i ++) {
+                all_lats.insert(all_lats.end(), lats[i].begin(), lats[i].end());
+            }
+            common::info("Total latencies recorded: %lu", all_lats.size());
+            // Sort the latencies
+            std::sort(all_lats.begin(), all_lats.end());
+            // Print mean, median, 99th, 99.9th, 99.99th percentile latencies
+            auto mean = 0.0;
+            for (auto lat : all_lats) {
+                mean += lat;
+            }
+            mean /= all_lats.size();
+            auto p50 = all_lats[all_lats.size() / 2];
+            auto p90 = all_lats[all_lats.size() * 9 / 10];
+            auto p99 = all_lats[all_lats.size() * 99 / 100];
+            auto p999 = all_lats[all_lats.size() * 999 / 1000];
+            common::info("[Latency] (ns), mean: %f, p50: %lu, p90: %lu, p99: %lu, p99.9: %lu", mean, p50, p90, p99, p999);
+        }
         exit(0);
         // common::info("Evict Amount: %lu", mm::get_evict_amount());
         // common::info("Evict Time: %lu ms", mm::get_evict_time() / 1000 / 1000);

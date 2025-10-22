@@ -26,11 +26,12 @@ def read_final_1w_lines_and_process_data(file_path):
             wait_free = values[1]
             slab_alloc = values[2]
             slab_transfer = values[3]
-            pointer_set = values[4]
-            insert_global_list = values[5]
-            release_resource = values[6]
-            local_dereference = values[7]
-            size_class = values[8]
+            do_ec = values[4]
+            pointer_set = values[5]
+            insert_global_list = values[6]
+            release_resource = values[7]
+            local_dereference = values[8]
+            size_class = values[9]
             # Store metrics (excluding wait_time and total_time)
             metrics = [get_slab_metadata, wait_free, slab_alloc, slab_transfer, pointer_set, insert_global_list, release_resource, local_dereference]
             for i, metric in enumerate(metrics):
@@ -174,8 +175,8 @@ def main():
     object_data_low, object_data_high, object_data_avg = read_final_1w_lines_and_process_data(args.object_file)
     
     # Calculate statistics
-    calculate_statistics(slab_data_low, slab_data_high)
-    calculate_statistics(object_data_low, object_data_high)
+    # calculate_statistics(slab_data_low, slab_data_high)
+    # calculate_statistics(object_data_low, object_data_high)
 
     # Plot data
     plot_data(slab_data_low, slab_data_high, slab_data_avg, object_data_low, object_data_high, object_data_avg)

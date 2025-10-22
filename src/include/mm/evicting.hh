@@ -16,13 +16,8 @@ extern volatile int evicting_termination;
 // object size < border - cross-coding
 // object size >= border - self-coding
 void evict_config(int border_size, int min_evicting_size_class);
-enum CodingMethod {
-    CROSS_CODING = 0,
-    SELF_CODING = 1,
-    SELF_CODING_ASYNC = 2,
-    NON_FT = 3,
-};
-CodingMethod coding_method(int size_class);
+
+
 extern int if_use_sc_async;
 extern int if_non_ft;
 
@@ -58,9 +53,13 @@ private:
         int start_slot_idx, ec::stripe_id_t stripe_id, ec::SlabStripe *stripe);
     void self_coding_async(Slab *slab, Slab **remote_slabs, uint64_t *remote_slab_id,
         int start_slot_idx, ec::stripe_id_t stripe_id, ec::SlabStripe *stripe);
+    void cross_coding_async(Slab **local_slabs, int slab_num);
     void self_coding_poll_cq();
+    void cross_coding_poll_cq();
+    void non_ft_poll_cq();
     void self_coding_multi_slabs_async(std::vector<Slab *> &slabs);
     void non_ft_evict(Slab **local_slabs, int slab_num);
+    void non_ft_evict_async(Slab **local_slabs, int slab_num);
 
     Slab **cold_slabs_batch;
     int max_batch_num;
