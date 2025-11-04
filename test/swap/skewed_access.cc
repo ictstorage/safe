@@ -29,7 +29,7 @@ std::atomic<uint64_t> memory_usage(0);
 volatile int exit_flag = 0;
 std::atomic<int> exit_thread_count{0};
 pthread_barrier_t barrier;
-int record_lat = 0;
+int record_lat = 1;
 std::vector<std::vector<uint64_t>> lats;
 
 class ZipfGenerator {
@@ -172,10 +172,12 @@ int main(int argc, char **argv) {
             common::info("Dereference throughput: %f kops", bandwidth);
             mm::l_pageheap->print_breakdown();
             if (duration.count() > 60 * 1000) {
+            // if (duration.count() > 30 * 1000) {
                 exit_flag = 1;
                 usleep(100000);
                 common::info("[FINAL] Throughput: %f kops", bandwidth);
                 safe::dump_breakdown();
+                mm::statistics_remote_usage_lists();
                 if (record_lat) {
                     std::vector<uint64_t> all_lats;
                     for (int i = 0; i < threads_num; i ++) {

@@ -47,10 +47,13 @@ public:
 
 
     static void remote_memory_compaction_execute(PageHeap **remote_pageheaps, bool defrag = false);
+    static void get_gc_overhead();
     static void terminate();
 private:
     // Remote memory compaction for a specific size class
     // Returns the amount of holes compacted
+
+    uint64_t get_mn_gc_overhead(int node_id);
     uint64_t remote_memory_compact(int size_class);
     void compact_two_stripes(int size_class);
     CalcDeltaContext calc_delta_remote_rpc(Slab *valid_slab, Slab *hole_slab, Slab **parity_slabs, int parity_num, int hole_id, int hole_num);
@@ -65,8 +68,8 @@ private:
     // Local buffer for XOR calculation and Parity  calculation
     std::queue<Slab *> buffer_slabs;
     int max_buffer_slabs_ = 10; // Maximum number of 256KiB slabs in the buffer
-    bool rpc_compact = false;
-    // bool rpc_compact = true;
+    // bool rpc_compact = false;
+    bool rpc_compact = true;
     bool defrag_ = false;
     Slab *remote_buffer[ec::ec_m][ec::ec_p];
 };

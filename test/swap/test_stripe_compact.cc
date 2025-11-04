@@ -143,7 +143,7 @@ int main() {
             return -1;
         }
     }
-    ec::slab_stripe_lists_cc_ = std::make_unique<ec::SlabStripeListsLock>(mm::size_map.get_size_class_num());
+    // ec::slab_stripe_lists_cc_ = std::make_unique<ec::SlabStripeeListsFineLock>(mm::size_map.get_size_class_num());
 
     for (int i = 0; i < ALLOCER_NUM; ++i) {
         std::thread(alloc_thread, i).detach();

@@ -11,6 +11,7 @@ enum MNTaskType {
     QPConnect,
     Calc,
     Merge,
+    GCOverhead,
     Exit,
     Empty
 };
@@ -34,6 +35,10 @@ struct MNReply {
             uint32_t rkey;
         } remote_slab;
         net::QPConnectInfo info;
+        struct {
+            uint64_t cpu_usage;
+            uint64_t network_usage;
+        } gc_overhead;
     };
 };
 

@@ -4,6 +4,7 @@
 #include "common/debug_info.hh"
 #include "common/string_util.hh"
 #include "mm/evicting.hh"
+#include "mm/mm.hh"
 #include "mm/page.hh"
 #include "mm/thread_slab_cache.hh"
 #include <cstdlib>
@@ -64,6 +65,10 @@ void SafeConfig::add_options() {
     add_option(' ', "min_evicting_size", "", true, 15);
     add_option(' ', "max_thread_cache_size", "", true, 16);
     add_option(' ', "non-ft", "", false, 17);
+    add_option(' ', "max_on_flight", "", true, 18);
+    add_option(' ', "rep3", "", false, 19);
+    add_option(' ', "no_gc", "", false, 20);
+    add_option(' ', "default_release", "", false, 21);
 }
 
 SafeConfig::SafeConfig(int argc, char** argv) {
@@ -282,6 +287,24 @@ void SafeConfig::do_option(int i, std::string cur_arg) {
         case 17: {
             RELEASE_SLAB_ON_SWAPPING = 1;
             mm::if_non_ft = 1;
+            break;
+        }
+        case 18: {
+            mm::max_on_flight_reqs = std::stoi(cur_arg);
+            break;
+        }
+        case 19: {
+            RELEASE_SLAB_ON_SWAPPING = 1;
+            mm::if_rep = 1;
+            if_release_stripe = 1;
+            break;
+        }
+        case 20: {
+            RELEASE_SLAB_ON_SWAPPING = 1;
+            break;
+        }
+        case 21: {
+            mm::default_release = true;
             break;
         }
         default:{

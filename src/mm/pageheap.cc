@@ -484,7 +484,12 @@ void PageHeap::release_slab(Slab *slab) {
     free_pages_ += slab->get_num_pages();
     used_pages_ -= slab->get_num_pages();
     release_amou += slab->get_num_pages();
-    auto merged_slab = merge_adjacent_slabs(slab);
+    Slab *merged_slab = nullptr;
+    if (node_id_ == -1) {
+        merged_slab = merge_adjacent_slabs(slab);
+    } else {
+        merged_slab = slab;
+    }
     if (merged_slab->get_num_pages() > max_small_slab_pages_) {
         free_large_slab_set.insert(merged_slab);
         free_large_slab_num += merged_slab->get_num_pages();

@@ -43,6 +43,7 @@ std::atomic<int> exit_thread_count{0};
 
 #define PAUSE_BY_TIMEOUT 0
 int record_lat = 1;
+int get_gc_overhead = 1;
 std::vector<std::vector<uint64_t>> lats;
 
 
@@ -422,6 +423,7 @@ int main(int argc, char **argv) {
     std::thread reporter([&reporter_termination, threads_num]() {
         double final_throughput = 0.0;
         uint64_t last_progress = 0;
+        uint64_t final_duration = 0;
         while (reporter_termination == 0) {
             std::this_thread::sleep_for(std::chrono::seconds(5));
             safe::report_memory_statistics();
@@ -443,21 +445,21 @@ int main(int argc, char **argv) {
             last_progress = cur_progress;
             mm::l_pageheap->print_breakdown();
             final_throughput = throughput;
+            final_duration = duration.count();
             if (duration.count() > 60 * 1000 || stop_test == 1) { // 2 minutes
                 mm::dump_evicting_breakdown();
                 safe::dump_breakdown();
-                // common::info("PAUSE");
-                // mm::Evicting::terminate();
-                // mm::RemoteMemoryCompaction::terminate();
-                // usleep(1000);
-                // mm::statistics_remote_usage_lists();
-                // while (true);
                 exit_flag = 1;
                 safe::pointer_exit_flag = 1;
+                if (get_gc_overhead) {
+                    mm::RemoteMemoryCompaction::get_gc_overhead();
+                }
                 break;
             }
         }
         common::info("[FINAL] Throughput: %f kops", final_throughput);
+        common::info("[Duration] Duration: %lu ms", final_duration);
+        usleep(1000);
         mm::statistics_remote_usage_lists();
         if (record_lat) {
             std::vector<uint64_t> all_lats;

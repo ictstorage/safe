@@ -14,23 +14,21 @@ def run_experiments(workload_idx, degraded=False):
     evicting_threads_num = 8
     filtering_threads_num = 4
     gc_threads_num = 4
+    lats = []
 
-    baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
-    # baselines = ['Non-FT', 'Carbink', 'Carbink-degraded']
-    # baselines = ['Non-FT']
-    # baselines = ['SAFE', 'SAFE-degraded']
-    # baselines = ['EC-Cache', 'Carbink']
+    baselines = ['Non-FT', 'Rep3', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
 
-    object_sizes = ['256B', '512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB', '32KiB']
-    # object_sizes = ['256B', '512B']
+    object_sizes = ['512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB']
     object_sizes = ['16KiB']
-    # object_sizes = ['8KiB']
-    # object_sizes = ['512B']
+
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
         'if_non_ft' : 'non-ft',
+    }
+    config ['Rep3'] = {
+        'granularity' : 'object',
+        'if_rep' : 'rep3',
     }
     config['Carbink'] = {
         'granularity' : 'slab',
@@ -111,6 +109,8 @@ def run_experiments(workload_idx, degraded=False):
                 command += ["--border", config[baseline]['border']]
             if 'if_non_ft' in config[baseline]:
                 command += ["--non-ft"]
+            if 'if_rep' in config[baseline]:
+                command += ["--rep3"]
             if 'degraded' in config[baseline]:
                 command += ["--degraded"]
             print(f"[EXP]: command for baseline '{baseline}': {' '.join(command)}")
@@ -164,12 +164,13 @@ def run_experiments(workload_idx, degraded=False):
                             })
                     if "[Latency]" in line:
                         print(f"[EXP]Baseline: {baseline}, Size: {size}, {line.strip()}")
+                        lats.append({'Baseline': baseline, 'Size': size, 'Latency': line.strip()})
                 
                 if throughput is None: # If loop finished without finding the throughput line
                     print("[EXP]Warning: Throughput line not found in output.")
                     results_summary.append({
                         "system": baseline,
-                        "ratio" : ratio,
+                        "size" : size,
                         "throughput_kops": "Not found"
                     })
 
@@ -209,6 +210,10 @@ def run_experiments(workload_idx, degraded=False):
         print("No experiments were run or no results were collected.")
 
     print("=" * (len(header) if results_summary else 40))
+    with open('lat_res.txt', 'w') as f:
+        for item in lats:
+            line = f"{item['Baseline']} {item['Size']} {item['Latency']}\n"
+            f.write(line)
     print("All experiments finished.")
 
 if __name__ == "__main__":

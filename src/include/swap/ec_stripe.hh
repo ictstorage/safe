@@ -325,70 +325,12 @@ public:
     virtual bool lock_current_size_class(int size_class) = 0;
     virtual void unlock_current_size_class(int size_class) = 0;
     virtual void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount,
-        uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount) = 0;
+        uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num) = 0;
 };
 
 extern std::atomic<uint64_t>debug_stripe_data_amout;
 extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_cc_; // Cross-coding stripe lists
 extern std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_sc_; // Self-coding stripe lists
-
-// Trivial lock implementation for SlabStripeLists
-class SlabStripeListsLock : virtual public SlabStripeListsGeneric {
-public:
-    SlabStripeListsLock(int num_size_classes) {
-        if (num_size_classes <= 0) {
-            common::error("SlabStripeListsLock: num_size_classes should be greater than 0");
-            DEBUG_PANIC("SlabStripeListsLock: num_size_classes should be greater than 0");
-            return;
-        }
-
-        if (num_size_classes > mm::size_map.get_size_class_num()) {
-            common::error("SlabStripeListsLock: num_size_classes should be less than or equal to size class number");
-            DEBUG_PANIC("SlabStripeListsLock: num_size_classes should be less than or equal to size class number");
-            return;
-        }
-
-        num_size_classes_ = num_size_classes;
-        for (int i = 0; i < num_size_classes; i++) {
-            sc_lists_.push_back(SlabStripeList());
-        }
-    }
-    ~SlabStripeListsLock() {}
-    DISALLOW_COPY_AND_MOVE(SlabStripeListsLock);
-
-    void add_new_stripe(int size_class, SlabStripe *stripe) {
-        if (size_class < 0 || size_class >= num_size_classes_) {
-            common::error("SlabStripeListsLock: size_class out of range");
-            DEBUG_PANIC("SlabStripeListsLock: size_class out of range");
-            return;
-        }
-        auto &list = sc_lists_[size_class];
-        (void)pthread_spin_lock(&list.lock);
-        list.list.insert_head(stripe);
-        list.stripe_num++;
-        (void)pthread_spin_unlock(&list.lock);
-    }
-
-    void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes);
-
-    FIND_MESHABLE_STRIPE_RESULT find_two_meshable_stripes(int size_class, SlabStripe **stripe1, SlabStripe **stripe2);
-    int batch_find_merge_able_stripes(int size_class, int max_batch_num, std::vector<FIND_MERGE_ABLE_STRIPE_RESULT_INFO> &stripes);
-
-    // Implement lock and unlock methods
-    // Just do nothing for this trivial implementation
-    bool lock_current_size_class(int size_class) {
-        return true; // No-op for this trivial implementation
-    }
-    void unlock_current_size_class(int size_class) {
-        // No-op for this trivial implementation
-    }
-
-    void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount);
-private:
-    std::vector<SlabStripeList> sc_lists_;
-    int num_size_classes_;
-    int max_try_times= 64; // From MESH paper
-};
 
 class SlabStripeListsFineLock : virtual public SlabStripeListsGeneric {
 public:
@@ -425,7 +367,7 @@ public:
     // Releases the lock marking the size class as being scanned,
     // indicating the scan session is complete for this size_class.
     void unlock_current_size_class(int size_class);
-    void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount);
+    void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num);
 private:
         // Lock order:
         // global list lock -> delta list lock
@@ -442,7 +384,8 @@ private:
 
     std::vector<PerSizeClassStripList> sc_lists_;
     int num_size_classes_;
-    int max_try_times = 64; // From MESH paper
+    // int max_try_times = 64; // From MESH paper
+    int max_try_times = 1; // From MESH paper
     std::vector<std::atomic<int>*> gc_ing;
 };
 

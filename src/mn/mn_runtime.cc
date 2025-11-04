@@ -3,6 +3,7 @@
 #include "mn/mn_calc.hh"
 #include "net/net_resource.hh"
 #include "net/rc.hh"
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <sys/mman.h>
@@ -11,6 +12,7 @@
 
 std::vector<ibv_mr *> mrs;
 std::vector<net::ReliableConnection *> rcs;
+std::atomic<uint64_t> cpu_usage{0};
 
 void send_recv(net::ReliableConnection *cur_rc) {
     ibv_sge recv_sge;
@@ -60,6 +62,15 @@ MNReply register_mem(size_t len) {
     return reply;
 }
 
+MNReply send_gc_overhead() {
+    // mmap len HUGE Page
+    // Register the memory region
+    MNReply reply;
+    reply.task_type = MNTaskType::GCOverhead;
+    reply.gc_overhead.cpu_usage = cpu_usage.load();
+    return reply;
+}
+
 void mn_runtime_destroy() {
     for (auto mr : mrs) {
         ibv_dereg_mr(mr);
@@ -91,12 +102,25 @@ MNReply task_execute(MNTask task, net::ReliableConnection *cur_rc) {
         }
         case MNTaskType::Calc: {
             auto calc_task = task.calc_task;
+            auto start = std::chrono::system_clock::now();
             execute_mn_calc_task(calc_task);
+            auto end = std::chrono::system_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+            cpu_usage.fetch_add(duration);
             break;
         }
         case MNTaskType::Merge: {
             auto merge_rpc = task.merge_rpc;
+            auto start = std::chrono::system_clock::now();
             mn_merge(merge_rpc);
+            auto end = std::chrono::system_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+            cpu_usage.fetch_add(duration);
+            break;
+        }
+        case MNTaskType::GCOverhead: {
+            reply = send_gc_overhead();
+            common::info("Get GC Overhead");
             break;
         }
         case MNTaskType::Exit:

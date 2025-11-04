@@ -20,6 +20,7 @@ void evict_config(int border_size, int min_evicting_size_class);
 
 extern int if_use_sc_async;
 extern int if_non_ft;
+extern int if_rep;
 
 class Evicting {
 public:
@@ -59,6 +60,7 @@ private:
     void non_ft_poll_cq();
     void self_coding_multi_slabs_async(std::vector<Slab *> &slabs);
     void non_ft_evict(Slab **local_slabs, int slab_num);
+    void rep3_evict(Slab **local_slabs);
     void non_ft_evict_async(Slab **local_slabs, int slab_num);
 
     Slab **cold_slabs_batch;
@@ -67,6 +69,7 @@ private:
 
 };
 #define BREAKDOWN_EVICTING 0
+extern int max_on_flight_reqs;
 void global_init_evicting(int thread_num, int min_evicting_size, int border_size);
 void dump_evicting_breakdown();
 void wait_all_evicting_reqs_complete();

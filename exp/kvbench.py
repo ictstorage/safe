@@ -19,25 +19,35 @@ def run_experiments(workload_idx, degraded=False):
     lats = []
     usage = []
 
-    baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded', 'SAFE-12KiB']
+    baselines = ['Non-FT', 'Rep3', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
     # baselines = ['Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
     # baselines = ['Carbink', 'Carbink-degraded']
-    # baselines = ['EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
     # baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
-    # baselines = ['Non-FT']
+    baselines = ['Non-FT']
+    # baselines = ['Rep3']
+    # baselines = ['Non-FT', 'Rep3', 'SAFE', 'SAFE-degraded']
     # baselines = ['SAFE', 'SAFE-degraded']
+    # baselines = ['EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
+    baselines = ['SAFE']
     workloads = ['third-party/twitter_trace/cluster6-50m',
                  'third-party/twitter_trace/cluster8-50m',
                  'third-party/twitter_trace/cluster9-50m']
-    workloads_amount = [450 * 1024 * 1024, 550 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
-    # workload_use = 0
-    workload_use = workload_idx # index to workloads and workloads_amount
+    workloads_amount = [450 * 1024 * 1024, 560 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
+    workload_use = 2
+    # workload_use = workload_idx # index to workloads and workloads_amount
     ratios = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] # 9 points
-    # ratios = [0.5, 0.6, 0.7, 0.8] # 9 points
+    ratios = [0.2, 0.4, 0.6, 0.8, 1.0] # 5 points
+    # ratios = [0.7] # 5 points
+    # ratios = [0.2, 0.4, 0.6, 0.8] # 5 points
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
         'if_non_ft' : 'non-ft',
+    }
+
+    config ['Rep3'] = {
+        'granularity' : 'object',
+        'if_rep' : 'rep3',
     }
     config['Carbink'] = {
         'granularity' : 'slab',
@@ -57,12 +67,11 @@ def run_experiments(workload_idx, degraded=False):
         'border' : '8KiB'
     }
 
-    config['SAFE-12KiB'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '12KiB'
-    }
+    # config['SAFE'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '8KiB',
+    # }
 
     config['SAFE-degraded'] = {
         'granularity' : 'object',
@@ -71,6 +80,13 @@ def run_experiments(workload_idx, degraded=False):
         'border' : '8KiB',
         'degraded' : True
     }
+
+    # config['SAFE-degraded'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '8KiB',
+    #     'degraded' : True
+    # }
 
     config['EC-Cache'] = {
         'granularity' : 'object',
@@ -85,6 +101,25 @@ def run_experiments(workload_idx, degraded=False):
         'border' : '32B',
         'degraded': True
     }
+
+    # config['EC-Cache'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '32B'
+    # }
+    # config['EC-Cache-degraded'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '32B',
+    #     'degraded': True
+    # }
+    # config['EC-Cache'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'default_gc': True,
+    #     'border' : '32B'
+    # }
 
     # Base command parts (excluding -z and --border)
     base_command_parts = [
@@ -128,8 +163,14 @@ def run_experiments(workload_idx, degraded=False):
                 command += ["--border", config[baseline]['border']]
             if 'if_non_ft' in config[baseline]:
                 command += ["--non-ft"]
+            if 'if_rep' in config[baseline]:
+                command += ["--rep3"]
             if 'degraded' in config[baseline]:
                 command += ["--degraded"]
+            if 'no_gc' in config[baseline]:
+                command += ["--no_gc"]
+            if 'default_gc' in config[baseline]:
+                command += ["--default_release"]
             print(f"[EXP]: command for baseline '{baseline}': {' '.join(command)}")
             try:
                 # Start the MN runtime on the remote server
@@ -256,10 +297,6 @@ if __name__ == "__main__":
     if c.trylock(server_list, is_exclusive=exc):
         try:
             # do your experiment
-            # run_experiments(0, degraded)
-            # kill_all_mn_runtime(1)
-            run_experiments(1, degraded)
-            kill_all_mn_runtime(1)
             run_experiments(2, degraded)
         except:
             print("An error occurred during the experiments.")
@@ -271,29 +308,3 @@ if __name__ == "__main__":
     else:
         print("failed to acquire server_coordinator's lock")
     kill_all_mn_runtime(1)
-
-# Other configs:
-    # config['SAFE-4kb'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '4KiB'
-    # }
-    # config['SAFE-2kb'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '2KiB'
-    # }
-    # config['SAFE-1kb'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '1KiB'
-    # }
-    # config['SAFE-512B'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '512B'
-    # }

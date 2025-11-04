@@ -20,6 +20,8 @@
 #include <cstring>
 #include <isa-l/gf_vect_mul.h>
 #include <memory>
+#include <mutex>
+#include <queue>
 #include <unistd.h>
 #include <vector>
 #include "common/mem_op.hh"
@@ -28,7 +30,11 @@ namespace mm {
 
 /* Global variables */
 volatile int remote_memory_compaction_stop = 0; // Flag to stop remote memory compaction thread
+volatile int remote_memory_get_gc_overhead = 0;
+bool default_release = false;
+std::atomic<int> get_gc_overhead_lock{0};
 std::atomic<uint64_t> remote_memory_compaction_amount{0};
+std::atomic<uint64_t> debug_rma_used{0};
 std::atomic<uint64_t> debug_remote_memory_gc{0};
 uint64_t get_remote_memory_compaction_amount() {
     return remote_memory_compaction_amount.load();
@@ -36,12 +42,50 @@ uint64_t get_remote_memory_compaction_amount() {
 uint64_t debug_get_remote_memory_gc() {
     return debug_remote_memory_gc.load();
 }
-std::atomic<uint64_t> cpu_time{0};
 std::atomic<uint64_t> network_used{0};
+std::atomic<uint64_t> debug_find_mergable_time{0};
+std::atomic<uint64_t> debug_merge_time{0};
+std::atomic<uint64_t> debug_lock_time{0};
+std::atomic<uint64_t> debug_defrag{0};
+std::atomic<uint64_t> debug_loop{0};
+std::atomic<uint64_t> debug_release{0};
+std::atomic<uint64_t> debug_merge_defrag{0};
+// thread_local uint64_t loop_time = 0;
+// thread_local uint64_t find_time = 0;
+// thread_local uint64_t merge_time = 0;
+std::atomic<uint64_t> debug_total{0};
+std::atomic<uint64_t> merge_read{0};
+std::atomic<uint64_t> merge_cpy{0};
+std::atomic<uint64_t> merge_write{0};
+std::atomic<uint64_t> merge_update{0};
+std::atomic<uint64_t> merge_release{0};
+std::atomic<uint64_t> merge_add{0};
 
 /* Thread local variables */
 thread_local RemoteMemoryCompaction *remote_memory_compaction_instance = nullptr;
 thread_local int buffer_num = 0; // for debugging, to track buffer usage
+struct ReleaseSlab{
+    int node_id;
+    Slab *slab;
+};
+thread_local std::queue<ReleaseSlab> release_slabs;
+void release_one_slab() {
+    if (release_slabs.empty()) {
+        return;
+    }
+    auto rs = release_slabs.front();
+    release_slabs.pop();
+    r_pageheaps[rs.node_id]->release_slab(rs.slab);
+}
+
+void add_release_slabs(int node_id, Slab *slab) {
+    if (release_slabs.size() < 16) {
+        release_slabs.push({node_id, slab});
+    } else {
+        release_one_slab();
+        release_slabs.push({node_id, slab});
+    }
+}
 
 int cmpt_border_size_class_ = 1000;
 void set_border_size_class(int border_size) {
@@ -93,8 +137,95 @@ RemoteMemoryCompaction::RemoteMemoryCompaction(PageHeap **remote_pageheaps) {
 RemoteMemoryCompaction::~RemoteMemoryCompaction() {
 }
 
+void RemoteMemoryCompaction::get_gc_overhead() {
+    remote_memory_get_gc_overhead = 1;
+    remote_memory_compaction_stop = 1;
+}
+
 void RemoteMemoryCompaction::terminate() {
     remote_memory_compaction_stop = 1;
+}
+
+uint64_t RemoteMemoryCompaction::get_mn_gc_overhead(int node_id) {
+    // Add a recv request
+    ibv_sge recv_sge;
+    ibv_recv_wr recv_wr, *bad_recv_wr = nullptr;
+
+    memset(&recv_sge, 0, sizeof(recv_sge));
+    memset(&recv_wr, 0, sizeof(recv_wr));
+    auto rc = net::tl_net_res->rcs[node_id];
+    auto qp = rc->get_qp();
+
+    recv_sge.addr = (uintptr_t)rc->get_recv_buf();
+    recv_sge.length = rc->get_buffer_size();
+    recv_sge.lkey = rc->get_recv_mr()->lkey;
+
+    recv_wr.wr_id = net::tl_net_res->next_wr_id++;
+    recv_wr.sg_list = &recv_sge;
+    recv_wr.num_sge = 1;
+
+    if (ibv_post_recv(qp, &recv_wr, &bad_recv_wr)) {
+        common::error("Failed to post receive request");
+        exit(1);
+    }
+
+    // Send a task to remote node
+    MNTask task{};
+    task.task_type = MNTaskType::GCOverhead;
+    auto send_buf = rc->get_send_buf();
+    memcpy(send_buf, &task, sizeof(task));
+    ibv_sge send_sge;
+    ibv_send_wr send_wr, *bad_send_wr = nullptr;
+
+    memset(&send_sge, 0, sizeof(send_sge));
+    memset(&send_wr, 0, sizeof(send_wr));
+
+    send_sge.addr = (uintptr_t)send_buf;
+    send_sge.length = sizeof(task);
+    send_sge.lkey = rc->get_send_mr()->lkey;
+
+    send_wr.wr_id = net::tl_net_res->next_wr_id++;
+    send_wr.sg_list = &send_sge;
+    send_wr.num_sge = 1;
+    send_wr.opcode = IBV_WR_SEND;
+    send_wr.send_flags = IBV_SEND_SIGNALED;
+
+    if (ibv_post_send(qp, &send_wr, &bad_send_wr)) {
+        common::error("Failed to post send request");
+        exit(1);
+    }
+
+    // Poll send_cq for completion
+    ibv_wc wc;
+    while (ibv_poll_cq(net::tl_net_res->send_cq, 1, &wc) == 0);
+    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+
+    if (wc.opcode != IBV_WC_SEND) {
+        common::error("Unexpected opcode %d", wc.opcode);
+        common::error("Req : ID %lu", wc.wr_id);
+        DEBUG_PANIC("Unexpected opcode");
+    }
+
+    // Poll recv_cq for completion
+    while (ibv_poll_cq(net::tl_net_res->recv_cq, 1, &wc) == 0);
+    net::tl_net_res->wrid_to_rc.erase(wc.wr_id);
+    if (wc.status != IBV_WC_SUCCESS) {
+        common::error("Failed to receive memory request, wc status: %s", ibv_wc_status_str(wc.status));
+        exit(1);
+    }
+
+    if (wc.opcode != IBV_WC_RECV) {
+        common::error("Unexpected wc opcode %d", wc.opcode);
+        DEBUG_PANIC("Unexpected wc opcode");
+    }
+
+    // Get remote memory address
+    MNReply reply = *(MNReply *)rc->get_recv_buf();
+    return reply.gc_overhead.cpu_usage;
 }
 
 void RemoteMemoryCompaction::remote_memory_compaction_execute(PageHeap **remote_pageheaps, bool defrag) {
@@ -103,6 +234,7 @@ void RemoteMemoryCompaction::remote_memory_compaction_execute(PageHeap **remote_
     remote_memory_compaction_instance->defrag_ = defrag;
     int size_class_num = mm::size_map.get_size_class_num();
     while (remote_memory_compaction_stop == 0) {
+        auto start_time = std::chrono::system_clock::now();
         uint64_t amount_ = 0;
         for (int i = 0; i < size_class_num; i++) {
             if (remote_memory_compaction_stop) {
@@ -110,7 +242,11 @@ void RemoteMemoryCompaction::remote_memory_compaction_execute(PageHeap **remote_
                 return;
             }
             if (remote_memory_compaction_instance->defrag_) {
+                auto start_defrag= std::chrono::system_clock::now();
                 auto compacted_and_defraged = remote_memory_compaction_instance->remote_memory_compact_and_defrag(i);
+                auto end_defrag= std::chrono::system_clock::now();
+                auto defrag_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_defrag - start_defrag);
+                debug_defrag += defrag_duration.count();
                 if (compacted_and_defraged > 0) {
                     // common::info("Remote memory compaction and defrag for size class %d, amount: %lu", i, compacted_and_defraged);
                 }
@@ -118,11 +254,31 @@ void RemoteMemoryCompaction::remote_memory_compaction_execute(PageHeap **remote_
             } else {
                 amount_ += remote_memory_compaction_instance->remote_memory_compact(i);
             }
+            if (remote_memory_compaction_stop) {
+                break;
+            }
         }
         if (amount_ < 1 * MiB) {
-            // Sleep for 1s
-            usleep(5 * 1000 * 1000);
+            // Sleep for 1s, used for debug
+            // usleep(5 * 1000 * 1000);
         }
+        auto end_time = std::chrono::system_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time);
+        debug_total += duration.count();
+    }
+
+    // Get remote gc overhead
+    if (remote_memory_get_gc_overhead) {
+        int expected = 0;
+        auto res = get_gc_overhead_lock.compare_exchange_strong(expected, 1);
+        if (res) {
+            uint64_t cpu_time_on_gc = 0;
+            for (int i = 0; i < ec::ec_m; i ++) {
+                cpu_time_on_gc += remote_memory_compaction_instance->get_mn_gc_overhead(i);
+            }
+            common::info("[GC] CPU time: %lu, Network BW Usage: %lu, GC Perf: %lu", cpu_time_on_gc, network_used.load(), get_remote_memory_compaction_amount());
+        }
+        // common::info("Loop: %lu, Find: %lu, Merge: %lu", loop_time / 1000 / 1000 / 1000, find_time / 1000 /1000 / 1000, merge_time / 1000 / 1000 / 1000);
     }
 }
 
@@ -352,6 +508,7 @@ void RemoteMemoryCompaction::calc_delta_local(Slab *valid_slab, Slab *hole_slab,
         DEBUG_PANIC("Failed to post send request for valid slab");
         return;
     }
+    debug_rma_used += block_size;
 
     // RMA hole slab data to hole buffer slab
     qp = net::tl_net_res->rcs[hole_slab->get_node_id()]->get_qp();
@@ -372,6 +529,7 @@ void RemoteMemoryCompaction::calc_delta_local(Slab *valid_slab, Slab *hole_slab,
         DEBUG_PANIC("Failed to post send request for valid slab");
         return;
     }
+    debug_rma_used += block_size;
 
     // Poll send cq for completion
     ibv_wc wcs[2];
@@ -441,6 +599,7 @@ void rma_parity(Slab **parity_slabs, Slab **local_buffer, int slab_num, int read
             DEBUG_PANIC("Failed to post send request for valid slab");
             return;
         }
+        debug_rma_used += parity_slabs[i]->get_num_pages() * mm::page_size_;
     }
 
     // Poll send cq for completion
@@ -465,6 +624,7 @@ void rma_parity(Slab **parity_slabs, Slab **local_buffer, int slab_num, int read
     }
 }
 
+// Carbink's compaction reproduce
 uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
     // Step 0: Lock using size_class stripe list, switch to stand-by stripe list
     if(!ec::slab_stripe_lists_cc_->lock_current_size_class(size_class)) {
@@ -548,6 +708,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
                     hole_slabs[i] = main_slab;
                     valid_slabs[i] = other_slab;
                     calc_delta_remote_rpc(valid_slabs[i], hole_slabs[i], parity_slabs, ec::ec_p, hole_id, hole_num);
+                    network_used += main_slab->get_num_pages() * mm::page_size_ * ec::ec_p;
                     hole_id ++;
                     delta_num++;
                 }
@@ -681,6 +842,7 @@ void send_rma_req(int read_or_write, Slab *local_slab, Slab *remote_slab, uint32
         DEBUG_PANIC("Invalid read_or_write value, should be 0 or 1");
         return;
     }
+    debug_rma_used += len;
     ibv_qp *qp = net::tl_net_res->rcs[remote_slab->get_node_id()]->get_qp();
     ibv_sge sge;
     memset(&sge, 0, sizeof(sge));
@@ -794,8 +956,10 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
         parity_slab_buffer[i] = buffer_slabs.front(); // Get a buffer slab for parity slab
         buffer_slabs.pop();
         buffer_num--;
-        send_rma_req(0, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Read parity slab to local buffer
-        rma_count++; // One parity slab read
+        if (!rpc_compact) {
+            send_rma_req(0, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Read parity slab to local buffer
+            rma_count++; // One parity slab read
+        }
     }
 
     // Step 2: Poll send cq for completion
@@ -803,6 +967,7 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
     int poll_result = 0;
     int complete_num = 0;
     while (complete_num < rma_count) {
+        release_one_slab();
         memset(wcs, 0, sizeof(wcs));
         poll_result = ibv_poll_cq(net::tl_net_res->send_cq, rma_count, wcs);
         if (poll_result < 0) {
@@ -925,6 +1090,7 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
     // Poll send cq for completion
     complete_num = 0;
     while (complete_num < rma_count) {
+        release_one_slab();
         memset(wcs, 0, sizeof(wcs));
         poll_result = ibv_poll_cq(net::tl_net_res->send_cq, rma_count, wcs);
         if (poll_result < 0) {
@@ -1034,7 +1200,8 @@ void RemoteMemoryCompaction::merge_two_sc_stripe_copy_way(ec::SlabStripe *stripe
         if (i < ec::ec_k) {
             // common::info("Release Slab: %lu", slab->get_slab_id());
         }
-        remote_pageheaps_[slab->get_node_id()]->release_slab(slab);
+        // remote_pageheaps_[slab->get_node_id()]->release_slab(slab);
+        add_release_slabs(slab->get_node_id(), slab);
     }
     // common::info("Delete stripe: %lu", stripes[1 - main_stripe]->get_stripe_id());
     // delete stripes[1 - main_stripe]; // Release the fragment stripe
@@ -1070,6 +1237,7 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
 
     // Step 1: Read main slabs and fragment slabs to local buffer
     // If empty slab, just skip it
+    auto cur1 = std::chrono::system_clock::now();
     if (rpc_compact) {
         // Send merge task to k nodes
         for (int i = 0; i < ec::ec_k; i ++) {
@@ -1122,8 +1290,10 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
         parity_slab_buffer[i] = buffer_slabs.front(); // Get a buffer slab for parity slab
         buffer_slabs.pop();
         buffer_num--;
-        send_rma_req(0, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Read parity slab to local buffer
-        rma_count++; // One parity slab read
+        if (!rpc_compact) {
+            send_rma_req(0, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Read parity slab to local buffer
+            rma_count++; // One parity slab read
+        }
     }
 
     // Step 2: Poll send cq for completion
@@ -1131,6 +1301,7 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
     int poll_result = 0;
     int complete_num = 0;
     while (complete_num < rma_count) {
+        release_one_slab();
         memset(wcs, 0, sizeof(wcs));
         poll_result = ibv_poll_cq(net::tl_net_res->send_cq, rma_count, wcs);
         if (poll_result < 0) {
@@ -1146,6 +1317,9 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
             complete_num += 1;
         }
     }
+    auto cur2 = std::chrono::system_clock::now();
+    auto read_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur2 - cur1);
+    merge_read += read_duration.count();
 
     // Step 3: Merge fragment slabs into main slabs
     struct ObjectMoved {
@@ -1168,6 +1342,7 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
         DEBUG_ASSERT(main_slab_buffer[i] != nullptr && frag_slab_buffer[i] != nullptr, "Main slab and fragment slab should not be null");
         int object_size_class = cur_size_class;
         int object_size = mm::size_map.class_to_size(object_size_class);
+        network_used += available_slot_num[1 - main_stripe][i] * object_size * ec::ec_p;
         Slab *cur_main_slab = stripes[main_stripe]->get_slab(i);
         Slab *cur_frag_slab = stripes[1 - main_stripe]->get_slab(i);
         // common::info("Merging slabs, main slab: %lu, fragment slab: %lu, slot num: %d",
@@ -1192,7 +1367,6 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
                 // This slot is occupied in slab2, move the object to slab1
                 auto obj_addr_1 = static_cast<char *>(main_slab_buffer[i]->get_start_addr()) + idx_1 * object_size;
                 auto obj_addr_2 = static_cast<char *>(frag_slab_buffer[i]->get_start_addr()) + idx_2 * object_size;
-                // Calculate xor
                 // Record the object RemotablePointer
                 auto remote_ptr = *reinterpret_cast<uint64_t*>(obj_addr_2);
                 auto old_remote_ptr = *reinterpret_cast<uint64_t*>(obj_addr_1);
@@ -1221,6 +1395,9 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
             }
         }
     }
+    auto cur3 = std::chrono::system_clock::now();
+    auto memcpy_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur3 - cur2);
+    merge_cpy += memcpy_duration.count();
 
     // Step 4: Write main slabs and parity back to remote
     rma_count = 0;
@@ -1232,14 +1409,17 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
         rma_count++;
     }
 
-    for (int i = 0; i < ec::ec_p; i++) {
-        send_rma_req(1, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Write parity slab back to remote
-        rma_count++;
+    if (!rpc_compact) {
+        for (int i = 0; i < ec::ec_p; i++) {
+            send_rma_req(1, parity_slab_buffer[i], stripes[main_stripe]->get_slab(i + ec::ec_k), slab_len); // Write parity slab back to remote
+            rma_count++;
+        }
     }
 
     // Poll send cq for completion
     complete_num = 0;
     while (complete_num < rma_count) {
+        release_one_slab();
         memset(wcs, 0, sizeof(wcs));
         poll_result = ibv_poll_cq(net::tl_net_res->send_cq, rma_count, wcs);
         if (poll_result < 0) {
@@ -1255,6 +1435,9 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
             complete_num += 1;
         }
     }
+    auto cur4 = std::chrono::system_clock::now();
+    auto write_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur4 - cur3);
+    merge_write += write_duration.count();
 
     // Release buffers
     for (int i = 0; i < ec::ec_k; i++) {
@@ -1331,6 +1514,9 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
             //              new_content, content, cur_slab_id, obj.slot_id, obj.write_addr, obj.old_addr);
         }
     }
+    auto cur5 = std::chrono::system_clock::now();
+    auto metadata_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur5 - cur4);
+    merge_update += metadata_duration.count();
 
     // Step 6: Release old slabs and old stripes
     for (int i = 0; i < ec::ec_m; i++) {
@@ -1339,57 +1525,78 @@ void RemoteMemoryCompaction::merge_two_stripe_copy_way(ec::SlabStripe *stripe1, 
         if (i < ec::ec_k) {
             // common::info("Release Slab: %lu", slab->get_slab_id());
         }
-        remote_pageheaps_[slab->get_node_id()]->release_slab(slab);
+        // remote_pageheaps_[slab->get_node_id()]->release_slab(slab);
+        add_release_slabs(slab->get_node_id(), slab);
     }
+    auto cur6 = std::chrono::system_clock::now();
+    auto release_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur6 - cur5);
+    merge_release += release_duration.count();
     // delete stripes[1 - main_stripe]; // Release the fragment stripe
     // Add main stripe to the slab stripe list
     ec::slab_stripe_lists_cc_->add_new_stripe(cur_size_class, stripes[main_stripe]);
+    auto cur7 = std::chrono::system_clock::now();
+    auto add_new_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(cur7 - cur6);
+    merge_add += add_new_duration.count();
+
 }
 
 uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class) {
     int coding_method_ = coding_method_rm(size_class); // 0 for self-coding, 1 for cross-coding
     int split_size_class = mm::size_map.get_size_class(mm::size_map.class_to_size(size_class) / ec::ec_k);
     // Step 0: Lock using size_class stripe list, switch to stand-by stripe list
+    auto start_lock = std::chrono::system_clock::now();
     if (coding_method_ == 0) {
         if (!ec::slab_stripe_lists_sc_->lock_current_size_class(split_size_class)) {
+            DEBUG_PANIC("");
             return 0; // Return 0 if failed to lock
         }
     } else {
         if(!ec::slab_stripe_lists_cc_->lock_current_size_class(size_class)) {
+            DEBUG_PANIC("");
             return 0; // Return 0 if failed to lock
         }
     }
+    auto end_lock = std::chrono::system_clock::now();
+    auto lock_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_lock - start_lock);
+    debug_lock_time += lock_duration.count();
+
     // Batch remove all empty stripes in the current size class
     uint64_t amount_ = 0;
     std::vector<ec::SlabStripe *> empty_stripes;
     int empty_stripe_num = 1001;
-    while (empty_stripe_num > 1000) {
-        empty_stripes.clear();
-        if (coding_method_ == 0) {
-            ec::slab_stripe_lists_sc_->batch_remove_empty_stripes(split_size_class, empty_stripes);
-        } else {
-            ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
-        }
-        empty_stripe_num = empty_stripes.size();
-        for (auto stripe : empty_stripes) {
-            if (remote_memory_compaction_stop) {
-                return amount_;
-            }
-            DEBUG_ASSERT(stripe != nullptr, "Stripe should not be null");
-            // common::info("Release empty stripe 1: %lu", stripe->get_stripe_id());
-            release_stripe_directly(stripe);
+    if (default_release) {
+        while (empty_stripe_num > 1000 && !remote_memory_compaction_stop) {
+            empty_stripes.clear();
             if (coding_method_ == 0) {
-                amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
-                // debug_remote_memory_gc += mm::size_map.class_to_pages(split_size_class) * ec::ec_m;
-                debug_remote_memory_gc += 1;
+                ec::slab_stripe_lists_sc_->batch_remove_empty_stripes(split_size_class, empty_stripes);
             } else {
-                amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                ec::slab_stripe_lists_cc_->batch_remove_empty_stripes(size_class, empty_stripes);
+            }
+            empty_stripe_num = empty_stripes.size();
+            for (auto stripe : empty_stripes) {
+                if (remote_memory_compaction_stop) {
+                    return amount_;
+                }
+                DEBUG_ASSERT(stripe != nullptr, "Stripe should not be null");
+                // common::info("Release empty stripe 1: %lu", stripe->get_stripe_id());
+                release_stripe_directly(stripe);
+                if (coding_method_ == 0) {
+                    amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
+                    // debug_remote_memory_gc += mm::size_map.class_to_pages(split_size_class) * ec::ec_m;
+                    debug_remote_memory_gc += 1;
+                } else {
+                    amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
+                }
             }
         }
+        return amount_;
     }
     std::vector<ec::FIND_MERGE_ABLE_STRIPE_RESULT_INFO> mergeable_stripes;
-    int max_batch_num = 32;
-    while (true) {
+    int max_batch_num = 1024;
+    auto start_loop = std::chrono::system_clock::now();
+    while (!remote_memory_compaction_stop) {
+        // break;
+        auto start_find = std::chrono::system_clock::now();
         mergeable_stripes.clear();
         int find_num = 0;
         if (coding_method_ == 0) {
@@ -1398,6 +1605,12 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
         } else {
             find_num = ec::slab_stripe_lists_cc_->batch_find_merge_able_stripes(size_class, max_batch_num, mergeable_stripes);
         }
+        if (find_num != -1 && size_class == 32) {
+            // common::info("Size Class: %d Find %d", size_class, find_num);
+        }
+        auto end_find = std::chrono::system_clock::now();
+        auto find_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_find - start_find);
+        debug_find_mergable_time.fetch_add(find_duration.count());
         for (auto stripe_info : mergeable_stripes) {
             if (remote_memory_compaction_stop) {
                 return amount_;
@@ -1405,6 +1618,7 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
             if (stripe_info.result == ec::FIND_EMPTY_STRIPE) {
                 // Release the empty stripe directly
                 if (stripe_info.stripe1 != nullptr) {
+                    auto start_release = std::chrono::system_clock::now();
                     // common::info("Release empty stripe 2: %lu", stripe_info.stripe1->get_stripe_id());
                     release_stripe_directly(stripe_info.stripe1);
                     if (coding_method_ == 0) {
@@ -1414,9 +1628,13 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
                         amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                         remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                     }
+                    auto end_release = std::chrono::system_clock::now();
+                    auto release_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_release - start_release);
+                    debug_release += release_duration.count();
                 }
                 if (stripe_info.stripe2 != nullptr) {
                     // common::info("Release empty stripe 3: %lu", stripe_info.stripe2->get_stripe_id());
+                    auto start_release = std::chrono::system_clock::now();
                     release_stripe_directly(stripe_info.stripe2);
                     if (coding_method_ == 0) {
                         amount_ += mm::size_map.class_to_pages(split_size_class) * mm::page_size_ * ec::ec_m;
@@ -1425,9 +1643,13 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
                         amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                         remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                     }
+                    auto end_release = std::chrono::system_clock::now();
+                    auto release_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_release - start_release);
+                    debug_release += release_duration.count();
                 }
                 // continue;
             } else if (stripe_info.result == ec::FIND_MESHABLE_STRIPE_SUCCESS) {
+                auto start_release = std::chrono::system_clock::now();
                 // Merge Two stripes with copy-mechanism
                 DEBUG_ASSERT(stripe_info.stripe1 != nullptr && stripe_info.stripe2 != nullptr, "Null stripe found");
                 if (coding_method_ == 0) {
@@ -1442,20 +1664,29 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
                     amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                     remote_memory_compaction_amount += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
                 }
+                auto end_release = std::chrono::system_clock::now();
+                auto release_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_release - start_release);
+                debug_merge_defrag += release_duration.count();
             } else {
                 common::error("Find mergeable stripes failed, result: %d", stripe_info.result);
             }
         }
-        if (find_num < max_batch_num) {
+        auto end_merge = std::chrono::system_clock::now();
+        auto merge_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_merge - end_find);
+        debug_merge_time += merge_duration.count();
+        if (find_num < 3) {
             // No more mergeable stripes, break the loop
             break;
         }
 
-        if (amount_ > 64 * MiB) {
+        if (amount_ > 1024 * MiB) {
             // common::info("Remote memory compaction amount: %lu bytes, size class %d", amount_, size_class);
             break;
         }
     }
+    auto end_loop = std::chrono::system_clock::now();
+    auto loop_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_loop - start_loop);
+    debug_loop += loop_duration.count();
 
     if (coding_method_ == 0) {
         ec::slab_stripe_lists_sc_->unlock_current_size_class(split_size_class);
@@ -1464,175 +1695,4 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact_and_defrag(int size_class
     }
     return amount_;
 }
-
-// Assume no concurrent compaction
-// void RemoteMemoryCompaction::slab_defrag_baseline(int size_class, int slab_num, std::unique_ptr<std::vector<Slab *>> &slabs) {
-//     DEBUG_ASSERT(slab_num == slabs->size(), "Slab number should match the size of slabs vector");
-//     // Merge every two slabs into one slab, slab_num can be odd or even
-//     // If odd, the last slab will be left alone
-//     int merge_num = slab_num / 2;
-//     int left_num = slab_num % 2;
-//     int new_slab_num = merge_num + left_num;
-//     auto new_slabs = std::vector<Slab *>(new_slab_num);
-//     auto object_size = size_map.class_to_size(size_class);
-//     auto xor_buffer = (char *)malloc(object_size);
-//     for (int i = 0; i < merge_num; i++) {
-//         // Do inplace merge, every two slabs will be merged into one slab
-//         auto slab1 = (*slabs)[i * 2];
-//         auto slab2 = (*slabs)[i * 2 + 1];
-//         auto slab1_id = slab1->get_slab_id();
-//         DEBUG_ASSERT(slab1 != nullptr && slab2 != nullptr, "Slab should not be null");
-//         // 1. Read Slabs and parity into local buffer
-//         auto stripe = reinterpret_cast<ec::SlabStripe *>(slab1->get_stripe());
-//         DEBUG_ASSERT(stripe != nullptr, "Slab should have a valid stripe");
-//         Slab *parity_slabs[ec::ec_p];
-//         Slab *parity_local_buffer[ec::ec_p];
-//         for (int j = 0; j < ec::ec_p; j++) {
-//             parity_slabs[j] = stripe->get_slab(j + ec::ec_k);
-//             DEBUG_ASSERT(parity_slabs[j] != nullptr, "Parity slab should not be null");
-//         }
-
-//         auto slab1_local_buffer = buffer_slabs.front();
-//         buffer_slabs.pop();
-//         auto slab2_local_buffer = buffer_slabs.front();
-//         buffer_slabs.pop();
-//         buffer_num -= 2; // Decrease buffer usage count for debugging
-//         memset(xor_buffer, 0, object_size); // Clear the xor buffer
-//         for (int j = 0; j < ec::ec_p; j++) {
-//             parity_local_buffer[j] = buffer_slabs.front();
-//             buffer_slabs.pop();
-//             buffer_num--;
-//         }
-//         // Send RMA requests to read slab1, slab2 and parity slabs into local buffers
-//         int on_going_req = 0;
-//         send_rma_req(0, slab1_local_buffer, slab1);
-//         on_going_req++;
-//         send_rma_req(0, slab2_local_buffer, slab2);
-//         on_going_req++;
-//         for (int j = 0; j < ec::ec_p; j++) {
-//             send_rma_req(0, parity_local_buffer[j], parity_slabs[j]);
-//             on_going_req++;
-//         }
-//         // Poll send cq for completion
-//         int poll_result = 0;
-//         ibv_wc wcs[on_going_req];
-//         int complete_num = 0;
-//         while (complete_num < on_going_req) {
-//             memset(wcs, 0, sizeof(wcs));
-//             poll_result = ibv_poll_cq(net::tl_net_res->send_cq, on_going_req, wcs);
-//             if (poll_result < 0) {
-//                 common::error("Failed to poll send cq");
-//                 DEBUG_PANIC("Failed to poll send cq");
-//                 return;
-//             }
-//             for (int j = 0; j < poll_result; j++) {
-//                 if (wcs[j].status != IBV_WC_SUCCESS) {
-//                     common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[j].status));
-//                     exit(1);
-//                 }
-//                 complete_num++;
-//             }
-//         }
-
-//         // 2. Merge two slabs into one slab and calculate xor -> update parity
-//         auto idx_1 = 0, idx_2 = 0;
-//         auto slot_num = size_map.get_object_num_per_slab(slab1->get_size_class());
-//         struct ObjectMoved {
-//             safe::RemotablePointer *rp;
-//             int slot_id; // Slot ID of the object in slab1
-//         };
-//         std::vector<ObjectMoved> objs; // Store the remote pointers for later use
-//         // Move all valid object from slab2 to slab1
-//         while (idx_1 < slot_num && idx_2 < slot_num) {
-//             if (slab1->test_slot(idx_1)) {
-//                 // This slot is occupied in slab1, move to next slot
-//                 idx_1 ++;
-//             } else if (!slab2->test_slot(idx_2)) {
-//                 // This slot is empty in both slabs, move to next slot
-//                 idx_2 ++;
-//             } else {
-//                 // This slot is occupied in slab2, move the object to slab1
-//                 auto obj_addr_1 = static_cast<char *>(slab1_local_buffer->get_start_addr()) + idx_1 * object_size;
-//                 auto obj_addr_2 = static_cast<char *>(slab2_local_buffer->get_start_addr()) + idx_2 * object_size;
-//                 // Calculate xor for parity
-//                 for (int j = 0; j < object_size; j++) {
-//                     xor_buffer[j] = obj_addr_1[j] ^ obj_addr_2[j]; // XOR the object data
-//                 }
-//                 for (int j = 0; j < ec::ec_p; j++) {
-//                     auto parity_obj_addr = static_cast<char *>(parity_local_buffer[j]->get_start_addr()) + idx_1 * object_size;
-//                     for (int k = 0; k < object_size; k++) {
-//                         parity_obj_addr[k] ^= xor_buffer[k]; // Initialize parity data
-//                     }
-//                 }
-//                 // Record the object RemotablePointer
-//                 auto rp = reinterpret_cast<safe::RemotablePointer *>(obj_addr_2);
-//                 objs.push_back({rp, idx_1}); // Store the RemotablePointer and slot ID
-//                 if ((uint64_t)obj_addr_2 % 8 != 0 || (uint64_t)obj_addr_1 % 8 != 0 || object_size % 8 != 0) {
-//                     memcpy(obj_addr_1, obj_addr_2, object_size);
-//                 } else {
-//                     // Use memcpy_movsq for better performance
-//                     common::memcpy_movsq(obj_addr_1, obj_addr_2, object_size / 8);
-//                 }
-//                 idx_1++;
-//                 idx_2++;
-//             }
-//             DEBUG_ASSERT(idx_1 < slot_num || idx_2 == slot_num, "Index out of bounds");
-//         }
-
-//         // 3. Write data to remote slab
-//         on_going_req = 0;
-//         send_rma_req(1, slab1_local_buffer, slab1); // Write slab1 data back to remote
-//         on_going_req++;
-//         for (int j = 0; j < ec::ec_p; j++) {
-//             send_rma_req(1, parity_local_buffer[j], parity_slabs[j]); // Write parity data back to remote
-//             on_going_req++;
-//         }
-//         // Poll send cq for completion
-//         poll_result = 0;
-//         complete_num = 0;
-//         while (complete_num < on_going_req) {
-//             memset(wcs, 0, sizeof(wcs));
-//             poll_result = ibv_poll_cq(net::tl_net_res->send_cq, on_going_req, wcs);
-//             if (poll_result < 0) {
-//                 common::error("Failed to poll send cq");
-//                 DEBUG_PANIC("Failed to poll send cq");
-//                 return;
-//             }
-//             for (int j = 0; j < poll_result; j++) {
-//                 if (wcs[j].status != IBV_WC_SUCCESS) {
-//                     common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[j].status));
-//                     exit(1);
-//                 }
-//                 complete_num++;
-//             }
-//         }
-//         buffer_slabs.push(slab1_local_buffer); // Push the slab1 local buffer back to the queue
-//         buffer_slabs.push(slab2_local_buffer); // Push the slab2 local buffer back
-//         buffer_num += 2;
-//         for (int j = 0; j < ec::ec_p; j++) {
-//             buffer_slabs.push(parity_local_buffer[j]); // Push the parity local buffer back to the queue
-//             buffer_num++;
-//         }
-
-//         // 4. Update pointers
-//         for (auto &obj : objs) {
-//             auto rp = obj.rp;
-//             auto content = rp->load_pointer();
-//             if (content & safe::RemotablePointer::present_mask) {
-//                 // Set slot clear
-//                 slab1->clear_slot(obj.slot_id);
-//             }
-//             // Cas the pointer to the new slab
-//             uint64_t new_content = 0;
-//             new_content = safe::RemotablePointer::set_slab_id(new_content, slab1_id);
-//             new_content = safe::RemotablePointer::set_object_slot(new_content, obj.slot_id);
-//             auto res = rp->cas_pointer(content, new_content);
-//             if (!res) {
-//                 // Set slot clear
-//                 slab1->clear_slot(obj.slot_id);
-//             }
-//         }
-//     }
-//     free(xor_buffer); // Free the xor buffer
-// }
 } // namespace mm

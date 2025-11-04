@@ -34,6 +34,12 @@ namespace mm {
 
 int border_size_class_ = 1000;
 int min_evicting_size_class_ = 0;
+thread_local uint64_t debug_req_num = 0;
+thread_local uint64_t debug_poll_num = 0;
+thread_local uint64_t debug_on_going_stripe = 0;
+thread_local uint64_t debug_done_stripe = 0;
+
+std::atomic<uint64_t> debug_evict_used{0};
 
 std::atomic<uint64_t> debug_evict_alloc_num{0};
 uint64_t debug_get_evict_alloc_num() {
@@ -65,8 +71,8 @@ uint64_t get_evict_time() {
 }
 
 thread_local int on_flight_reqs = 0;
-// constexpr int max_on_flight_reqs = 512;
-constexpr int max_on_flight_reqs = 64;
+int max_on_flight_reqs = 32;
+// int max_on_flight_reqs = 0;
 thread_local uint64_t wr_id_start = 333000000;
 thread_local uint64_t slab_task_id_start = 0;
 struct SelfCodingObjTask {
@@ -132,10 +138,13 @@ void evict_config(int border_size, int min_evicting_size) {
 int if_use_sc_async = 1;
 int aync_boder = 0;
 int if_non_ft = 0;
+int if_rep = 0;
 
 CodingMethod coding_method(int size_class) {
     if (if_non_ft) {
         return CodingMethod::NON_FT;
+    } else if (if_rep) {
+        return CodingMethod::REP3;
     }
     if (size_class < border_size_class_) {
         if (safe::get_granularity() == safe::object_granularity) {
@@ -493,6 +502,217 @@ void Evicting::non_ft_evict_async(Slab **local_slabs, int slab_num) {
     non_ft_poll_cq();
 }
 
+void Evicting::rep3_evict(Slab **local_slabs) {
+    auto slab_num = 1;
+    auto remote_num = 6;
+    auto rep = 3;
+    auto remote_slab_num = slab_num * remote_num;
+    int size_class = local_slabs[0]->get_size_class();
+    debug_evict_slab_num += local_slabs[0]->get_num_pages() * slab_num;
+    // Allocate remote slabs
+    Slab *remote_slabs[remote_slab_num];
+    uint64_t remote_slab_id[remote_slab_num];
+    auto page_num = local_slabs[0]->get_num_pages();
+
+    // Allocate remote slabs
+    for (int i = 0; i < remote_slab_num; i++) {
+        auto remote_slab = evicting_instance->far_cache[i % ec::ec_m]->allocate_slab(size_class, 0);
+        if (remote_slab == nullptr) {
+            common::error("Failed to allocate remote slab from node id: %d, ip: %s", i, net::g_net_res->remote_ips[i].c_str());
+            DEBUG_PANIC("Failed to allocate remote slab");
+            exit(1);
+        }
+        auto r_slab_id = get_new_remote_slab_id();
+        add_slab_to_map(r_slab_id, remote_slab);
+        remote_slabs[i] = remote_slab;
+        remote_slab_id[i] = r_slab_id;
+    }
+
+    auto stp_ = new ec::SlabStripe(ec::ec_m, remote_slabs);
+    for (int i = 0; i < remote_slab_num; i ++) {
+        remote_slabs[i]->set_stripe((uint64_t*)stp_);
+    }
+    #if (BREAKDOWN_EVICTING)
+        auto start_evicting_cold_slabs = std::chrono::high_resolution_clock::now();
+    #endif
+    // Set E bit to slabs
+    auto object_num = size_map.get_object_num_per_slab(size_class);
+    std::vector<safe::RemotablePointer*> rps;
+    std::vector<uint64_t> e_pointer_contents; // Pointer contents with E bit set
+    rps.resize(object_num * slab_num);
+    e_pointer_contents.resize(object_num * slab_num);
+
+    for (int i = 0; i < slab_num; i++) {
+        auto slab = local_slabs[i];
+        for (int j = 0; j < object_num; j++) {
+            if (slab->test_slot(j) == 0) {
+                rps[i * object_num + j] = nullptr;
+                continue;
+            }
+            // Get RemotablePointer from reverse_pointer_map
+            void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + j * size_map.class_to_size(size_class));
+            uint64_t obj_content = *(uint64_t*)obj_addr;
+            auto rp_from_objmeta = reinterpret_cast<safe::RemotablePointer*>(obj_content);
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                auto it = safe::reverse_pointer_map.find(obj_addr);
+                if (it == safe::reverse_pointer_map.end()) {
+                    if (slab->test_slot(j) == 0) {
+                        pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                        rps[i * object_num + j] = nullptr;
+                        // common::info("Empty slot in evicting slab %p slot %d", slab, j);
+                        continue;
+                    }
+                    common::debug("Object num per slab: %d", object_num);
+                    common::debug("Slot : %d", slab->test_slot(j));
+                    DEBUG_PANIC("Failed to find RemotablePointer in reverse_pointer_map");
+                    pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+                    rps[i * object_num + j] = nullptr;
+                    continue;
+                }
+                auto rp_from_map = it->second;
+                DEBUG_ASSERT(rp_from_map == rp_from_objmeta, "RemotablePointer is not the same");
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            #endif
+
+            auto rp = rp_from_objmeta;
+            auto addr_from_pointer = rp->load_pointer() & safe::RemotablePointer::address_mask;
+            if (addr_from_pointer != (uint64_t)obj_addr) {
+                common::error("RemotablePointer address is not the same, expected: %p, got: %p", obj_addr, (void*)addr_from_pointer);
+                common::error("Pointer Content: %lx", rp->load_pointer());
+                DEBUG_PANIC("RemotablePointer address is not the same");
+            }
+            rps[i * object_num + j] = rp;
+
+            // Set E bit
+            while (evicting_termination == 0) {
+                auto pointer_content = rp->load_pointer();
+                if (pointer_content & safe::RemotablePointer::evicting_mask || pointer_content & safe::RemotablePointer::moving_mask) {
+                    DEBUG_PANIC("M/E bit should not be set");
+                }
+
+                // If A bit set
+                if(pointer_content & safe::RemotablePointer::access_mask) {
+                    continue;
+                }
+
+                auto new_pointer_content = pointer_content | safe::RemotablePointer::evicting_mask;
+                if (!rp->cas_pointer(pointer_content, new_pointer_content)) {
+                    continue;
+                }
+                e_pointer_contents[i * object_num + j] = new_pointer_content;
+                break;
+            }
+        }
+    }
+
+    // Evict cold slabs to remote node
+    for (int i = 0; i < rep; i++) {
+        auto slab = local_slabs[0];
+        auto remote_slab = remote_slabs[i];
+        auto r_slab_id = remote_slab_id[i];
+        auto remote_node_id = remote_slab->get_node_id();
+        auto rc = net::tl_net_res->rcs[remote_node_id];
+        ibv_qp *qp = rc->get_qp();
+        ibv_sge sge;
+        memset(&sge, 0, sizeof(sge));
+        sge.addr = (uintptr_t)slab->get_start_addr();
+        sge.length = slab->get_num_pages() * mm::page_size_;
+        sge.lkey = slab->lkey;
+
+        ibv_send_wr wr;
+        memset(&wr, 0, sizeof(wr));
+        wr.sg_list = &sge;
+        wr.num_sge = 1;
+        wr.opcode = IBV_WR_RDMA_WRITE;
+        wr.send_flags = IBV_SEND_SIGNALED;
+        wr.wr.rdma.remote_addr = (uint64_t)remote_slab->get_start_addr();
+        wr.wr.rdma.rkey = remote_slab->rkey;
+        ibv_send_wr *bad_wr = nullptr;
+        if (ibv_post_send(qp, &wr, &bad_wr)) {
+            DEBUG_PANIC("Failed to post send request");
+        }
+    }
+
+    // Poll send completion
+    // Wait for all send requests to complete
+    ibv_wc wcs[remote_slab_num];
+    int poll_result;
+    int complete_num = 0;
+    do {
+        poll_result = ibv_poll_cq(net::tl_net_res->send_cq, remote_slab_num, wcs);
+        if (poll_result < 0) {
+            DEBUG_PANIC("Failed to poll send cq");
+        }
+        for (int i = 0; i < poll_result; i++) {
+            if (wcs[i].status != IBV_WC_SUCCESS) {
+                common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
+                exit(1);
+            }
+        }
+        complete_num += poll_result;
+    } while (complete_num < rep);
+
+    // Update RemotablePointers to remote slab
+    for (int i = 0; i < slab_num; i++) {
+        auto slab = local_slabs[i];
+        auto remote_slab = remote_slabs[i];
+        auto r_slab_id = remote_slab_id[i];
+        auto object_num = size_map.get_object_num_per_slab(size_class);
+        for (int j = 0; j < object_num; j++) {
+            auto rp = rps[i * object_num + j];
+            if (rp == nullptr) {
+                continue;
+            }
+            auto key = (r_slab_id << 13) | j;
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
+                safe::remote_reverse_pointer_map[key] = rp;
+                pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+            #endif
+
+            // Set reverse_pointer_map
+            void *obj_addr = reinterpret_cast<void*>((uint64_t)slab->get_start_addr() + j * size_map.class_to_size(size_class));
+            #if (DEBUG_OBJ_METADATA)
+                pthread_spin_lock(&safe::reverse_pointer_map_lock);
+                safe::reverse_pointer_map.erase(obj_addr);
+                pthread_spin_unlock(&safe::reverse_pointer_map_lock);
+            #endif
+
+            // Set remote slab bitmap
+            remote_slab->mark_slot(j);
+
+            uint64_t r_pointer_content = 0;
+            // Set the object slot to the slab id.
+            r_pointer_content = safe::RemotablePointer::set_slab_id(r_pointer_content, r_slab_id);
+            // Set the object slot to the object slot.
+            r_pointer_content = safe::RemotablePointer::set_object_slot(r_pointer_content, j);
+            auto res = rp->cas_pointer(e_pointer_contents[i * object_num + j], r_pointer_content);
+            if (!res) {
+                remote_slab->clear_slot(j);
+                #if (DEBUG_OBJ_METADATA)
+                    pthread_spin_lock(&safe::remote_reverse_pointer_map_lock);
+                    safe::remote_reverse_pointer_map.erase(key);
+                    pthread_spin_unlock(&safe::remote_reverse_pointer_map_lock);
+                #endif
+                continue;
+            }
+            #if (BREAKDOWN_EXP)
+                rp->swap_out_object_record();
+            #endif
+        }
+    }
+
+    // Update remote slab status
+    for (int i = 0; i < remote_slab_num; i++) {
+        auto remote_slab = remote_slabs[i];
+        remote_slab->set_stat(SlabStatus::REMOTE, remote_slab_id[i]);
+    }
+
+    ec::slab_stripe_lists_cc_->add_new_stripe(size_class, stp_);
+}
+
+
 void Evicting::non_ft_evict(Slab **local_slabs, int slab_num) {
     int size_class = local_slabs[0]->get_size_class();
     debug_evict_slab_num += local_slabs[0]->get_num_pages() * slab_num;
@@ -772,7 +992,7 @@ void Evicting::non_ft_poll_cq() {
             }
         }
 
-    } while (on_flight_reqs >= max_on_flight_reqs);
+    } while (on_flight_reqs > max_on_flight_reqs);
 }
 
 
@@ -860,7 +1080,7 @@ void Evicting::cross_coding_poll_cq() {
             }
         }
 
-    } while (on_flight_reqs >= max_on_flight_reqs);
+    } while (on_flight_reqs > max_on_flight_reqs);
 }
 
 
@@ -1129,14 +1349,15 @@ void Evicting::cross_coding(Slab **local_slabs, int slab_num) {
 
 void Evicting::self_coding_poll_cq() {
     do {
-        ibv_wc wcs[32];
+        ibv_wc wcs[128];
         memset(wcs, 0, sizeof(wcs));
-        int poll_result = ibv_poll_cq(net::tl_net_res->send_cq, 32, wcs);
+        int poll_result = ibv_poll_cq(net::tl_net_res->send_cq, 128, wcs);
         if (poll_result < 0) {
             DEBUG_PANIC("Failed to poll send cq");
             return;
         }
         for (int i = 0; i < poll_result; i++) {
+            debug_poll_num ++;
             int if_free_task = 0;
             if (wcs[i].status != IBV_WC_SUCCESS) {
                 common::error("Failed to send memory request, wc status: %s", ibv_wc_status_str(wcs[i].status));
@@ -1192,6 +1413,7 @@ void Evicting::self_coding_poll_cq() {
                 // Set all slabs in this stripe to REMOTE
                 for (int i = 0; i < ec::ec_k; i++) {
                     auto remote_slab = task->remote_slabs[i];
+                    // common::info("Stripe ID: %lu, Slab ID %lu, Slab Stat %d", stripe_id, task->remote_slab_id[i], remote_slab->get_stat());
                     remote_slab->set_stat(SlabStatus::REMOTE, task->remote_slab_id[i]);
                 }
 
@@ -1205,6 +1427,7 @@ void Evicting::self_coding_poll_cq() {
                 DEBUG_ASSERT(split_size_class == task->remote_slabs[0]->get_size_class(), "Split size class should be equal to remote slab size class");
                 ec::slab_stripe_lists_sc_->add_new_stripe(split_size_class, cur_stripe);
                 stripe_id_to_remain_reqs_num_map.erase(it2);
+                debug_done_stripe ++;
             }
             auto slab_task_it = slab_task_map.find(task->slab_task_id);
             if (slab_task_it == slab_task_map.end()) {
@@ -1227,12 +1450,15 @@ void Evicting::self_coding_poll_cq() {
                 delete task;
             }
         }
-
-    } while (on_flight_reqs >= max_on_flight_reqs);
+        // if (poll_result !=0 && current_size_class == 1) {
+        //     common::info("on f %d", on_flight_reqs);
+        // }
+    } while (on_flight_reqs > max_on_flight_reqs);
 }
 
 void Evicting::self_coding_multi_slabs_async(std::vector<Slab *> &slabs) {
     // common::info("Self coding multi slabs async, slabs num: %lu", slabs.size());
+    // common::info("%d %d", debug_on_going_stripe, debug_done_stripe);
     if (slabs.size() <= 0) {
         common::error("Slabs size should be greater than 0");
         DEBUG_PANIC("Slabs size should be greater than 0");
@@ -1272,7 +1498,8 @@ void Evicting::self_coding_multi_slabs_async(std::vector<Slab *> &slabs) {
     // Allocate a new stripe
     auto new_stripe = new ec::SlabStripe(ec::ec_m, remote_slabs);
     ec::slab_stripe_add(new_stripe->get_stripe_id(), new_stripe);
-    stripe_id_to_remain_reqs_num_map[new_stripe->get_stripe_id()] = {new_stripe, (int)size_class, split_num_per_slab * ec::ec_m};
+    stripe_id_to_remain_reqs_num_map[new_stripe->get_stripe_id()] = {new_stripe, (int)size_class, (int)object_num_total * ec::ec_m};
+    debug_on_going_stripe ++;
 
     int start_idx = 0;
     for (auto slab : slabs) {
@@ -1288,7 +1515,8 @@ void Evicting::self_coding_multi_slabs_async(std::vector<Slab *> &slabs) {
             start_idx += object_num_per_slab;
             self_coding_poll_cq();
         } else {
-            DEBUG_PANIC("");
+            // Not used
+            // DEBUG_PANIC("");
             debug_evict_slab_num += slab->get_num_pages();
             self_coding_sync_2(slab, remote_slabs, remote_slab_id,
                 start_idx, new_stripe->get_stripe_id(), new_stripe);
@@ -1312,6 +1540,8 @@ void Evicting::self_coding_multi_slabs_async(std::vector<Slab *> &slabs) {
         int split_size_class = size_map.get_size_class(size_map.class_to_size(cur_obj_size_class) / ec::ec_k);
         DEBUG_ASSERT(split_size_class ==remote_slabs[0]->get_size_class(), "Split size class should be equal to remote slab size class");
         ec::slab_stripe_lists_sc_->add_new_stripe(split_size_class, cur_stripe);
+    } else {
+        self_coding_poll_cq();
     }
 }
 
@@ -1436,8 +1666,10 @@ void Evicting::self_coding_async(Slab *slab, Slab **remote_slabs, uint64_t *remo
                 DEBUG_PANIC("Failed to post send request");
             }
             // new_stripe->debug_set_rma_write_remote_object_addr(r_split_addr, i);
+            debug_evict_used += remote_split_size;
             on_flight_reqs++;
             slab_task.remain_reqs_num++;
+            debug_req_num ++;
             // common::info("Posted send request for slab task id: %lu, wr_id: %lu, idx: %d, split: %d, %p", slab_task.slab_task_id, wr.wr_id, slot_idx, i, obj_task);
             wrid_task_map.insert({wr_id_start - 1, obj_task});
         }
@@ -1484,12 +1716,15 @@ void Evicting::self_coding_async(Slab *slab, Slab **remote_slabs, uint64_t *remo
             if (ibv_post_send(qp, &wr, &bad_wr)) {
                 DEBUG_PANIC("Failed to post send request");
             }
+            debug_evict_used += remote_split_size;
             on_flight_reqs++;
             slab_task.remain_reqs_num++;
+            debug_req_num ++;
             // common::info("Posted send request for slab task id: %lu, wr_id: %lu, idx: %d, parity: %d, %p", slab_task.slab_task_id, wr.wr_id, slot_idx, i, obj_task);
             wrid_task_map.insert({wr_id_start - 1, obj_task});
         }
     }
+    DEBUG_ASSERT(on_flight_reqs < 1600, "CQE not enough");
 
     // common::info("Self coding async, slab task id: %lu, remain reqs num: %d", slab_task.slab_task_id, slab_task.remain_reqs_num);
     slab_task_map.insert({slab_task.slab_task_id, slab_task});
@@ -2009,7 +2244,9 @@ void Evicting::evict_non_cold_slabs(int size_class) {
     } else if (coding_method(size_class) == CodingMethod::NON_FT) {
         // if_async = 1;
     }
+    int counter = 0;
     while (!evicting_termination) {
+        counter++;
         int batch_num = 0;
         if (safe::get_granularity() == safe::object_granularity && coding_method(size_class) == CodingMethod::SELF_CODING) {
             batch_num = 1;
@@ -2018,6 +2255,8 @@ void Evicting::evict_non_cold_slabs(int size_class) {
             batch_num = async_batch_num;
         } else if (coding_method(size_class) == CodingMethod::NON_FT) {
             batch_num = ec::ec_k;
+        } else if (coding_method(size_class) == CodingMethod::REP3) {
+            batch_num = 1;
         } else {
             batch_num = ec::ec_k;
         }
@@ -2052,6 +2291,11 @@ void Evicting::evict_non_cold_slabs(int size_class) {
         else if (coding_method(size_class) == CodingMethod::NON_FT) {
             non_ft_evict(cold_slabs_batch, batch_num);
             // non_ft_evict_async(cold_slabs_batch, batch_num);
+        }
+        else if (coding_method(size_class) == CodingMethod::REP3) {
+            for (int i = 0; i < batch_num; i++) {
+                rep3_evict(cold_slabs_batch);
+            }
         } else if (coding_method(size_class) == CodingMethod::CROSS_CODING_ASYNC) {
             cross_coding_async(cold_slabs_batch, batch_num);
         } else if (coding_method(size_class) == CodingMethod::CROSS_CODING) {
@@ -2068,6 +2312,12 @@ void Evicting::evict_non_cold_slabs(int size_class) {
                 debug_evict_release_slab_num += slab->get_num_pages();
                 l_pageheap->release_slab(slab);
             }
+        } else {
+            if (counter % 1000 == 0) {
+                // common::info("%d %d", debug_on_going_stripe, debug_done_stripe);
+            }
+            // self_coding_poll_cq();
+            // wait_all_reqs_complete();
         }
 
         auto used_page_ratio = l_pageheap->get_used_page_ratio();
@@ -2122,7 +2372,9 @@ int Evicting::evicting_one_size_class(int size_class) {
     } else if (coding_method(size_class) == CodingMethod::NON_FT) {
         // if_async = 1;
     }
+    int counter = 0;
     while (!evicting_termination) {
+        counter ++;
         int batch_num = 0;
         if (safe::get_granularity() == safe::object_granularity && coding_method(size_class) == CodingMethod::SELF_CODING) {
             batch_num = 1;
@@ -2131,6 +2383,8 @@ int Evicting::evicting_one_size_class(int size_class) {
             batch_num = async_batch_num;
         } else if (coding_method(size_class) == CodingMethod::NON_FT) {
             batch_num = ec::ec_k;
+        } else if (coding_method(size_class) == CodingMethod::REP3) {
+            batch_num = 1;
         } else if (coding_method(size_class) == CodingMethod::CROSS_CODING_ASYNC) {
             batch_num = ec::ec_k;
         } else {
@@ -2166,6 +2420,11 @@ int Evicting::evicting_one_size_class(int size_class) {
         } else if (coding_method(size_class) == CodingMethod::NON_FT) {
             non_ft_evict(cold_slabs_batch, batch_num);
             // non_ft_evict_async(cold_slabs_batch, batch_num);
+        } else if (coding_method(size_class) == CodingMethod::REP3) {
+            DEBUG_ASSERT(batch_num == 1, "");
+            for (int i = 0; i < batch_num; i++) {
+                rep3_evict(cold_slabs_batch);
+            }
         } else if (coding_method(size_class) == CodingMethod::CROSS_CODING_ASYNC) {
             cross_coding_async(cold_slabs_batch, batch_num);
         } else if (coding_method(size_class) == CodingMethod::CROSS_CODING) {
@@ -2182,6 +2441,12 @@ int Evicting::evicting_one_size_class(int size_class) {
                 debug_evict_release_slab_num += slab->get_num_pages();
                 l_pageheap->release_slab(slab);
             }
+        } else {
+            if (counter % 1000 == 0) {
+                // common::info("%d %d", debug_on_going_stripe, debug_done_stripe);
+            }
+            // self_coding_poll_cq();
+            // wait_all_reqs_complete();
         }
 
         evcited += batch_num * page_num;
@@ -2318,6 +2583,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         if (ibv_post_send(qp, &wr, &bad_wr)) {
             DEBUG_PANIC("Failed to post send request");
         }
+        debug_evict_used += slab->get_num_pages() * mm::page_size_;
     }
     #if (BREAKDOWN_EVICTING)
         auto cur2 = std::chrono::high_resolution_clock::now();
@@ -2377,6 +2643,7 @@ void Evicting::evict_cold_slabs_set(Slab **slabs, Slab **remote_slabs, uint64_t 
         if (ibv_post_send(qp, &wr, &bad_wr)) {
             DEBUG_PANIC("Failed to post send request");
         }
+        debug_evict_used += slab->get_num_pages() * mm::page_size_;
     }
 
     // Poll send completion

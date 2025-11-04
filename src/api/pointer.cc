@@ -32,6 +32,7 @@ namespace safe {
 
 #define BREAKDOW_POINTER_SET 0
 int RELEASE_SLAB_ON_SWAPPING = 0;
+int if_release_stripe = 0;
 uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
 bool set_hole_on_swapping = true;
@@ -764,9 +765,22 @@ void RemotablePointer::fetch_remote_object_self_coding_with_slab_stripe_degraded
         DEBUG_PANIC("Failed to set pointer content");
     }
 
-    // Clear remote slabs slots
+        // Clear remote slabs slots
     for (int i = 0; i < ec::ec_m; i++) {
         remote_slabs[i]->clear_slot(remote_offset[i]);
+        if (set_hole_on_swapping) {
+            auto stat = remote_slabs[i]->get_stat();
+            if (stat == mm::SlabStatus::REMOTE || stat == mm::SlabStatus::PARITY) {
+                if (remote_slabs[i]->is_empty()) {
+                    // auto __slab = mm::find_slab_and_remove(remote_slab_id);
+                    // DEBUG_ASSERT(__slab == slab_remote, "Slab should be the same");
+                    if (RELEASE_SLAB_ON_SWAPPING){
+                        // Release the slab to page heaps
+                        mm::r_pageheaps[i]->release_slab(remote_slabs[i]);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1360,7 +1374,14 @@ void RemotablePointer::fetch_remote_object_cross_coding(uint64_t remote_slab_id,
             // DEBUG_ASSERT(stripe, "Stripe should not be null");
             if (RELEASE_SLAB_ON_SWAPPING){
                 // Release the slab to page heaps
-                mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+                if (if_release_stripe) {
+                    for (int i = 0; i < ec::ec_m; i ++) {
+                        auto rep_slab = stripe->get_slab(i);
+                        mm::r_pageheaps[rep_slab->get_node_id()]->release_slab(rep_slab);
+                    }
+                } else {
+                    mm::r_pageheaps[remote_node_id]->release_slab(slab_remote);
+                }
             }
         }
     }
@@ -2297,7 +2318,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     }
                 }
                 #else
-                if (coding_method == mm::CodingMethod::CROSS_CODING || coding_method == mm::CodingMethod::NON_FT || coding_method == mm::CodingMethod::CROSS_CODING_ASYNC) {
+                if (coding_method == mm::CodingMethod::CROSS_CODING || coding_method == mm::CodingMethod::NON_FT || coding_method == mm::CodingMethod::CROSS_CODING_ASYNC || coding_method == mm::CodingMethod::REP3) {
                     // Set A bit
                     while (true) {
                         if (pointer_exit_flag) {

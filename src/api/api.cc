@@ -152,6 +152,11 @@ RemotablePointer *salloc(size_t size) {
         DEBUG_PANIC("Object size larger than 256KiB");
         common::error("Object size larger than 256KiB");
     }
+    // if (size > 8 * KiB) {
+    //     if (size % 8 * KiB) {
+    //         size = ((size / (8 * KiB)) + 1) * 8 * KiB;
+    //     }
+    // }
     uint32_t size_class = mm::size_map.get_size_class(size);
     DEBUG_ASSERT(size_class < mm::size_map.get_size_class_num(), "Size class out of range");
     if (size_class == 40) {
@@ -169,6 +174,11 @@ RemotablePointer *salloc(size_t size) {
     } else if (size_class == 53) {
         size_class = 54;
     }
+    // if (size_class > 47 && size_class < 54) {
+    //     size_class = 54;
+    // } else if (size_class > 54 && size_class < 58) {
+    //     size_class = 58;
+    // }
     auto start= std::chrono::system_clock::now();
     int try_count = 0;
     while(true){

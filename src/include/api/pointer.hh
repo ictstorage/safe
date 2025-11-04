@@ -245,6 +245,7 @@ void swap_in_init();
 extern bool set_hole_on_swapping;
 extern volatile int pointer_exit_flag;
 extern int RELEASE_SLAB_ON_SWAPPING;
+extern int if_release_stripe;
 
 } // namespace safe
 

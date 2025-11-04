@@ -10,21 +10,17 @@ all_threads_count = 48
 print_output = False
 def run_experiments(workload_idx, degraded=False):
     # Configuration
-    application_threads_num = [26, 28, 30, 32, 34, 36, 38]
+    application_threads_num = 32
+    evicting_threads_num = 8
     filtering_threads_num = 4
     gc_threads_num = 4
 
-    baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    baselines = ['EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    # baselines = ['SAFE', 'SAFE-degraded']
-    baselines = ['SAFE']
-    # # baselines = ['Carbink']
-    # baselines = ['Non-FT', 'EC-Cache-degraded']
-    # baselines = ['EC-Cache']
+    # baselines = ['Non-FT', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
+    # baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
+    baseline = 'SAFE'
+    async_nums = [8, 16, 32, 64, 128, 256, 512]
 
-    object_sizes = ['256B', '512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB', '32KiB', '64KiB', '128KiB', '256KiB']
-    object_sizes = ['512B']
-    size = '512B'
+    object_sizes = ['8KiB']
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
@@ -60,13 +56,13 @@ def run_experiments(workload_idx, degraded=False):
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '8B'
+        'border' : '32B'
     }
     config['EC-Cache-degraded'] = {
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '8B',
+        'border' : '32B',
         'degraded': True
     }
 
@@ -84,20 +80,22 @@ def run_experiments(workload_idx, degraded=False):
 
     results_summary = []
 
-    for td in application_threads_num:
-        local_capacity = 2.5 * 1024 * 1024 * 1024
+    for size in object_sizes:
+        # local_capacity = 2.5 * 1024 * 1024 * 1024
+        local_capacity = 5 * 1024 * 1024 * 1024 / 4
         # Covert to MiB string
         local_capacity_mib_str = f"{int(local_capacity / (1024 * 1024))}MiB"
 
-        for baseline in baselines:
+        for async_num in async_nums:
             command = base_command_parts.copy()
             # Add baseline-specific parameters
             command += ["-c", local_capacity_mib_str]
             command += ["-r", "300GiB"]
             command += ["-g", config[baseline]['granularity']]
             command += ["-z", size]
-            command += ["-t", str(td)]
-            command += ["--evictor_num", str(all_threads_count - filtering_threads_num - gc_threads_num - td)]
+            command += ["-t", str(application_threads_num)]
+            command += ["--evictor_num", str(evicting_threads_num)]
+            command += ["--max_on_flight", str(async_num)]
             if size == '256B':
                 command += ["--min_evicting_size", "8"]
             if 'if_defrag' in config[baseline] and config[baseline]['if_defrag']:
@@ -110,6 +108,7 @@ def run_experiments(workload_idx, degraded=False):
                 command += ["--non-ft"]
             if 'degraded' in config[baseline]:
                 command += ["--degraded"]
+
             print(f"[EXP]: command for baseline '{baseline}': {' '.join(command)}")
             try:
                 # Start the MN runtime on the remote server
@@ -149,14 +148,16 @@ def run_experiments(workload_idx, degraded=False):
                             print(f"[EXP]Extracted throughput: {throughput:.2f} kops")
                             results_summary.append({
                                 "system": baseline,
-                                "thread_num" : td,
+                                "async_num": async_num,
+                                "size" : size,
                                 "throughput_kops": throughput
                             })
                         except ValueError:
                             print(f"[EXP]Error: Could not convert throughput '{throughput_value_str}' to float.")
                             results_summary.append({
                                 "system": baseline,
-                                "thread_num" : td,
+                                "async_num": async_num,
+                                "size" : size,
                                 "throughput_kops": "Conversion Error"
                             })
                     if "[Latency]" in line:
@@ -166,7 +167,8 @@ def run_experiments(workload_idx, degraded=False):
                     print("[EXP]Warning: Throughput line not found in output.")
                     results_summary.append({
                         "system": baseline,
-                        "thread_num" : td,
+                        "async_num": async_num,
+                        "ratio" : ratio,
                         "throughput_kops": "Not found"
                     })
 
@@ -177,7 +179,8 @@ def run_experiments(workload_idx, degraded=False):
                 print(f"[EXP]An unexpected error occurred while running/processing")
                 results_summary.append({
                     "system": baseline,
-                    "thread_num" : td,
+                    "async_num": async_num,
+                    "size" : size,
                     "throughput_kops": f"Script Error: {type(e).__name__}"
                 })
             
@@ -187,10 +190,10 @@ def run_experiments(workload_idx, degraded=False):
     print("\n" + "=" * 10 + " FINAL RESULTS SUMMARY " + "=" * 10)
     if results_summary:
         # Determine column widths for prettier printing
-        system_width = max(len(baselines), max((len(r["system"]) for r in results_summary), default=0))
+        system_width = max(1, max((len(r["system"]) for r in results_summary), default=0))
         ratio_width = 1
         
-        header = f"{'system':<{system_width}} | {'size':<{ratio_width}} | throughput(kops)"
+        header = f"{'system':<{system_width}} | {'max_on_flight':<{ratio_width}} | throughput(kops)"
         print(header)
         print("-" * len(header))
 
@@ -198,10 +201,10 @@ def run_experiments(workload_idx, degraded=False):
             throughput_display = res['throughput_kops']
             if isinstance(throughput_display, float):
                 # Format float to 2 decimal places
-                print(f"{res['system']:<{system_width}} | {res['thread_num']:<{ratio_width}} | {throughput_display:.2f} kops")
+                print(f"{res['system']:<{system_width}} | {res['async_num']:<{ratio_width}} | {throughput_display:.2f} kops")
             else: 
                 # Handle strings like "Not found", "Error", etc.
-                print(f"{res['system']:<{system_width}} | {res['thread_num']:<{ratio_width}} | {throughput_display}")
+                print(f"{res['system']:<{system_width}} | {res['async_num']:<{ratio_width}} | {throughput_display}")
     else:
         print("No experiments were run or no results were collected.")
 
@@ -223,8 +226,6 @@ if __name__ == "__main__":
         try:
             # do your experiment
             run_experiments(2, degraded)
-            # kill_all_mn_runtime(1)
-            # run_experiments(1, degraded)
         except:
             print("An error occurred during the experiments.")
             # print the exception message

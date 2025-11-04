@@ -45,6 +45,6 @@ for item in parsed_list:
         slab_num -= 1
         slab_set_per_stripe = (slab_num * object_num_per_slab) / (stripe_num * object_num_per_slab_split) if object_num_per_slab_split > 0 else 0
 
-    if stripe_num > 1:
-        print(f"Slab num per stripe for size {size}: {slab_set_per_stripe}")
-        print(f"Slab num: {slab_num}, Stripe num: {stripe_num}")
+    # if stripe_num > 1:
+    print(f"Slab num per stripe for size {size}: {slab_set_per_stripe}")
+    print(f"Slab num: {slab_num}, Stripe num: {stripe_num}")

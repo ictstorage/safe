@@ -173,7 +173,7 @@ void GlobalNetResource::g_destroy() {
 
 ThreadLocalNetResource::ThreadLocalNetResource() {
     // Create completion queues
-    send_cq = ibv_create_cq(g_net_res->ctx, 1000, nullptr, nullptr, 0);
+    send_cq = ibv_create_cq(g_net_res->ctx, 1600, nullptr, nullptr, 0);
     if (send_cq == nullptr) {
         common::error("Failed to create send completion queue");
         std::exit(1);
