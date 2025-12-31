@@ -25,6 +25,9 @@ constexpr int ec_m = ec_k + ec_p;
 #define KMAX TEST_SOURCES
 #define MMAX TEST_SOURCES
 
+extern std::atomic<uint64_t> gc_searched;
+extern std::atomic<uint64_t> gc_found;
+
 // Generate errors
 static void gen_err_list(unsigned char *src_err_list, unsigned char *src_in_err,
                          int *pnerrs, int *pnsrcerrs, int k, int m, int fail_node) {
@@ -324,7 +327,7 @@ public:
     virtual void batch_remove_empty_stripes(int size_class, std::vector<SlabStripe*> &empty_stripes) = 0;
     virtual bool lock_current_size_class(int size_class) = 0;
     virtual void unlock_current_size_class(int size_class) = 0;
-    virtual void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount,
+    virtual void statistics_stripe_holes(int size_class, uint64_t *stripe_num_amout, uint64_t *data_amount, uint64_t *hole_amount,
         uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num) = 0;
 };
 
@@ -367,7 +370,7 @@ public:
     // Releases the lock marking the size class as being scanned,
     // indicating the scan session is complete for this size_class.
     void unlock_current_size_class(int size_class);
-    void statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num);
+    void statistics_stripe_holes(int size_class, uint64_t *stripe_num_amout, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num);
 private:
         // Lock order:
         // global list lock -> delta list lock

@@ -8,9 +8,9 @@ import time
 
 def run_experiments():
     # Configuration
-    object_sizes = ['512B','1KiB', '2KiB', '3KiB', '4KiB', '6KiB','8KiB', '16KiB', '32KiB']
-    object_sizes = ['512B']
+    object_sizes = ['512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB']
     thread_nums = ['32']
+    # large_object_thread_nums = ['16']
     
     # Base command parts (excluding -z and --border)
     base_command_parts = [
@@ -28,6 +28,9 @@ def run_experiments():
         for thread_num in thread_nums:
             # Construct the full command as a list of arguments
             # This is safer than building a single string and using shell=True
+            # td_num_int = int(thread_num)
+            # if obj_size in ['8KiB', '16KiB']:
+            #     td_num_int = large_object_thread_nums[0]
             command_to_run = base_command_parts + ["-z", obj_size, "-t", thread_num]
             
             print(f"[EXP]Running with: object_size='{obj_size}', thread='{thread_num}'")

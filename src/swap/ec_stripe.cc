@@ -4,6 +4,7 @@
 #include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "common/normal_list.hh"
+#include "mm/mm.hh"
 #include "mm/rm_cmpc.hh"
 #include "mm/sizemap.hh"
 #include <atomic>
@@ -42,6 +43,11 @@ uint64_t get_remove_stripe_amount() {
 int min_sc_size_class = INT_MAX;
 std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_cc_;
 std::unique_ptr<SlabStripeListsGeneric> slab_stripe_lists_sc_;
+
+
+// For statistic stripe merge prob
+std::atomic<uint64_t> gc_searched{0};
+std::atomic<uint64_t> gc_found{0};
 
 void ec_init(int failure_node) {
     int nerrs, nsrcerrs;
@@ -148,6 +154,7 @@ ObjectStripe::ObjectStripe(int object_num, uint32_t *objects_offset, int parity_
 
 enum MergeAbleRes {
     MergeAble,
+    Matched,
     StripeOneEmpty,
     StripeTwoEmpty,
     AllStripesEmpty,
@@ -171,6 +178,7 @@ MergeAbleRes merge_able(SlabStripe *stripe1, SlabStripe *stripe2) {
     int free_total_2 = 0;
     auto size_class = stripe1->get_slab(0)->get_size_class();
     auto slot_num_per_slab = mm::size_map.get_object_num_per_slab(size_class);
+    auto flag = MergeAble;
     for (int i = 0; i < ec_k; i++) {
         auto slab1 = stripe1->get_slab(i);
         auto slab2 = stripe2->get_slab(i);
@@ -183,10 +191,21 @@ MergeAbleRes merge_able(SlabStripe *stripe1, SlabStripe *stripe2) {
         auto available_slot_num2 = slab2->get_available_slot_num();
         if (available_slot_num1 + available_slot_num2 < slot_num_per_slab) {
             // If the two slabs cannot be merged into one slab, we will return false
-            return NotMergeAble;
+            if (mm::if_test_gc_prob) {
+                flag = NotMergeAble;
+            } else {
+                return NotMergeAble;
+            }
         }
         free_total_1 += available_slot_num1;
         free_total_2 += available_slot_num2;
+    }
+    if (mm::if_test_gc_prob && flag == NotMergeAble) {
+        if (free_total_1 + free_total_2 >= ec_k * slot_num_per_slab) {
+            return Matched;
+        } else {
+            return NotMergeAble;
+        }
     }
     if (free_total_1 == ec_k * slot_num_per_slab) {
         // Set stripe1 holes to 0, meaning all slabs are empty
@@ -374,12 +393,16 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
         auto left_node = list.global_list.list.get_head();
         auto right_node = list.global_list.list.get_tail();
 
+        int consenquet_failed = 0;
         while (left_node != right_node && left_node->get_prev() != right_node) {
             // Check if two stripes are merge-able
             auto stripe1 = left_node->get_data();
             auto stripe2 = right_node->get_data();
             auto merge_able_ = merge_able(stripe1, stripe2);
             if (merge_able_ == AllStripesEmpty) {
+                gc_found += 1;
+                gc_searched += 1;
+                consenquet_failed = 0;
                 // Add two empty stripes to the result
                 FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_EMPTY_STRIPE, stripe1, stripe2);
                 stripes.push_back(stripe_info);
@@ -401,6 +424,9 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
                 left_node = next_left_node;
                 right_node = prev_right_node;
             } else if (merge_able_ == StripeOneEmpty) {
+                gc_found += 1;
+                gc_searched += 1;
+                consenquet_failed = 0;
                 // Add stripe1 to the result
                 FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_EMPTY_STRIPE, stripe1, nullptr);
                 stripes.push_back(stripe_info);
@@ -416,6 +442,9 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
                 }
                 left_node = next_left_node;
             } else if (merge_able_ == StripeTwoEmpty) {
+                gc_found += 1;
+                gc_searched += 1;
+                consenquet_failed = 0;
                 // Add stripe2 to the result
                 FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_EMPTY_STRIPE, nullptr, stripe2);
                 stripes.push_back(stripe_info);
@@ -430,6 +459,9 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
                 // Move right_node to prev
                 right_node = prev_right_node;
             } else if (merge_able_ == MergeAble) {
+                gc_found += 1;
+                gc_searched += 1;
+                consenquet_failed = 0;
                 // If two stripes are merge-able, we will add them to the result
                 FIND_MERGE_ABLE_STRIPE_RESULT_INFO stripe_info (FIND_MESHABLE_STRIPE_SUCCESS, stripe1, stripe2);
                 stripes.push_back(stripe_info);
@@ -450,7 +482,18 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
                 left_node = next_left_node;
                 right_node = prev_right_node;
             } else {
-                DEBUG_ASSERT(merge_able_ == NotMergeAble, "Merge able result should be one of the defined values");
+                if (merge_able_ == Matched) {
+                    gc_found += 1;
+                    gc_searched += 1;
+                    consenquet_failed = 0;
+                } else {
+                    consenquet_failed += 1;
+                    if (consenquet_failed == 16) {
+                        gc_searched += 1;
+                        consenquet_failed = 0;
+                    }
+                }
+                DEBUG_ASSERT(merge_able_ == NotMergeAble || merge_able_ == Matched, "Merge able result should be one of the defined values");
                 // If two stripes are not meshable, we will try next
                 left_node = left_node->get_next();
                 right_node = right_node->get_prev();
@@ -468,7 +511,7 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
     return ret_code;
 }
 
-void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num) {
+void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *stripe_metadata_amount, uint64_t *data_amount, uint64_t *hole_amount, uint64_t *frag_amount, uint64_t *uncollected_amount, uint64_t *parity_amount, uint64_t *page_num) {
     if (size_class < 0 || size_class >= num_size_classes_) {
         common::error("SlabStripeLists: size_class out of range");
         DEBUG_PANIC("SlabStripeLists: size_class out of range");
@@ -542,6 +585,7 @@ void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *
         if (using_slab != 0) {
             *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
             *parity_amount += ec_p * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
+            *stripe_metadata_amount += 8 * ec_m + 16 + ec_m * (8 * (mm::size_map.class_to_pages(size_class) % 64 + 1 + 1));
         } else {
             *uncollected_amount += ec_m * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
         }

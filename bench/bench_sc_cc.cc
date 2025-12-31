@@ -18,8 +18,10 @@
 #include "net/net_resource.hh"
 #include "safe_config.hh"
 #include "swap/ec_stripe.hh"
+#include "swap/microec.hh"
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -110,7 +112,7 @@ void rep_write_func(int tid, int threads_num, int obj_size) {
             auto l_obj = l_objs[(i + j) % l_objs.size()];
             auto r_obj = r_objs[(i + j) % r_objs.size()];
 
-            memset(l_obj.data, 0, l_obj.size);
+            memset(l_obj.data, 1, l_obj.size);
 
             auto qp = net::tl_net_res->rcs[r_obj.node_id]->get_qp();
             ibv_sge sge;
@@ -450,7 +452,7 @@ void cc_func(int tid, int threads_num, int obj_size, int write, int if_record_la
             return;
         }
         onflight += 1;
-        int max_on_flight = write ? 32 : 1;
+        int max_on_flight = write ? 32 : 0;
         if (async) {
             ibv_wc wcs[32];
             int complete_total = 0;
@@ -701,6 +703,87 @@ void cc_d_func(int tid, int threads_num, int obj_size, int if_record_latency) {
     pthread_barrier_wait(&barrier);
     safe::safe_mutator_unregister();
 }
+
+void microec_write_func(int tid, int threads_num, int obj_size) {
+    pthread_barrier_wait(&barrier);
+    safe::safe_mutator_register();
+    if (tid == 0) {
+        start_time = std::chrono::system_clock::now();
+    }
+    pthread_barrier_wait(&barrier);
+
+    int obj_nums = ((4 * GiB) / obj_size) / threads_num;
+
+    // Allocate 1024 objects, and do rma one by one
+    struct obj {
+        int size;
+        void *data;
+        int node_id;
+        uint64_t key;
+    };
+    std::vector<obj> l_objs;
+    std::vector<obj> r_objs;
+    int size_class = mm::size_map.get_size_class(obj_size / ec::ec_k);
+    mm::FarCache *farcahes[ec::ec_m];
+    for (int i = 0; i < ec::ec_m; i++) {
+        farcahes[i] = new mm::FarCache(mm::size_map.get_size_class_num(), mm::r_pageheaps[i]);
+    }
+    for (int i = 0; i < 1024; i++){
+        auto l_obj = mm::l_thread_slab_cache->allocate_object_with_lkey(size_class);
+        obj l_obj_data {
+            obj_size / ec::ec_k,
+            l_obj.ptr,
+            -1, // Local node
+            l_obj.lkey // Use index as key
+        };
+        l_objs.push_back(l_obj_data);
+        auto r_obj = farcahes[i % ec::ec_m]->allocate_object_with_rkey(size_class);
+        obj r_obj_data {
+            obj_size / ec::ec_k,
+            (void *)r_obj.ptr,
+            i % ec::ec_m, // Remote node
+            r_obj.slab->rkey
+        };
+        r_objs.push_back(r_obj_data);
+    }
+
+    pthread_barrier_wait(&barrier);
+    int onflight = 0;
+    for (int i = 0; i < 2000000000; i++) {
+        uint8_t* data[ec::ec_k];
+        uint8_t* remote_data[ec::ec_k];
+        uint8_t* parity[ec::ec_p];
+        uint8_t* remote_parity[ec::ec_p];
+        uint64_t lkeys[ec::ec_m];
+        uint64_t rkeys[ec::ec_m];
+        int nodes_id[ec::ec_m];
+        for (int j = 0; j < ec::ec_m; j++) {
+            auto l_obj = l_objs[(i + j) % l_objs.size()];
+            auto r_obj = r_objs[(i + j) % r_objs.size()];
+
+            memset(l_obj.data, 0, l_obj.size);
+            if (j < ec::ec_k) {
+                data[j] = (uint8_t*)l_obj.data;
+                remote_data[j] = (uint8_t*)r_obj.data;
+            } else {
+                parity[j - ec::ec_k] = (uint8_t*)l_obj.data;
+                remote_parity[j - ec::ec_k] = (uint8_t*)r_obj.data;
+            }
+            lkeys[j] = l_obj.key;
+            rkeys[j] = r_obj.key;
+            nodes_id[j] = r_obj.node_id;
+        }
+        microec::MicroECCodingTask task(data, parity, nodes_id, remote_data, remote_parity, lkeys, rkeys, obj_size / ec::ec_k, ec::ec_k, ec::ec_p);
+        task.swap_out();
+        // common::info("MicroEC write task %d completed", i);
+        write_count += 1;
+    }
+
+    pthread_barrier_wait(&barrier);
+    safe::safe_mutator_unregister();
+}
+
+
 
 void sc_write_func(int tid, int threads_num, int obj_size) {
     pthread_barrier_wait(&barrier);
@@ -1036,8 +1119,10 @@ int main(int argc, char **argv) {
     cap = safe::safe_get_capacity();
     int sc = 1;
     int rep = 0;
+    int microec = 0;
+
     int write = 0;
-    int if_record_latency = 0;
+    int if_record_latency = !write;
     int if_degraded = 1;
 
     auto threads_num = safe::test_config.thread_num;
@@ -1074,6 +1159,16 @@ int main(int argc, char **argv) {
                     rep_func(i, threads_num, obj_size, if_record_latency);
                 }));
             }
+        } else if (microec) {
+            if (write) {
+                threads.push_back(std::thread([i, threads_num, obj_size]() {
+                    microec_write_func(i, threads_num, obj_size);
+                }));
+            } else {
+                threads.push_back(std::thread([i, threads_num, obj_size, if_record_latency, if_degraded]() {
+                    sc_func(i, threads_num, obj_size, if_record_latency, if_degraded);
+                }));
+            }
         } else {
             threads.push_back(std::thread([i, threads_num, obj_size, write, if_record_latency, if_degraded]() {
                 if (if_degraded) {
@@ -1101,6 +1196,13 @@ int main(int argc, char **argv) {
             }
             else if (rep) {
                 write_amout = write_count.load();
+            }
+            else if (microec) {
+                if (write) {
+                    write_amout = write_count.load();
+                } else {
+                    // Use self-coding read
+                }
             } else {
                 if (write) {
                     write_amout = (write_count.load() / ec::ec_m) * ec::ec_k;
@@ -1118,8 +1220,19 @@ int main(int argc, char **argv) {
                 }
                 std::sort(lats.begin(), lats.end());
                 auto size = lats.size();
-                common::info("Latency (us): avg %.2f, p50 %.2f, p90 %.2f, p99 %.2f, p99.9 %.2f, max %.2f",
-                                std::accumulate(lats.begin(), lats.end(), 0.0) / size / 1000.0,
+                auto mean = std::accumulate(lats.begin(), lats.end(), 0.0) / size;
+                // Remove last elements to avoid large latencies affecting std
+                auto x = size * 0.01;
+                auto new_lats = std::vector<uint64_t>(lats.begin(), lats.end() - x);
+                common::info("Latency (us): avg %.2f, std %.2f, p25 %.2f, p75 %.2f, p50 %.2f, p90 %.2f, p99 %.2f, p99.9 %.2f, max %.2f",
+                                mean / 1000.0,
+                                // Std
+                                std::sqrt(std::accumulate(new_lats.begin(), new_lats.end(), 0.0, 
+                                    [mean](double acc, double lat) {
+                                        return acc + (lat - mean) * (lat - mean);
+                                    }) / size) / 1000.0,
+                                lats[size / 4] / 1000.0,
+                                lats[size * 3 / 4] / 1000.0,
                                 lats[size / 2] / 1000.0,
                                 lats[size * 9 / 10] / 1000.0,
                                 lats[size * 99 / 100] / 1000.0,

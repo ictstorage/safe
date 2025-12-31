@@ -8,7 +8,7 @@ import time
 
 all_threads_count = 48
 print_output = False
-# print_output = True
+print_output = True
 wait_time = 0
 def run_experiments(workload_idx, degraded=False):
     # Configuration
@@ -23,22 +23,16 @@ def run_experiments(workload_idx, degraded=False):
     # baselines = ['Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
     # baselines = ['Carbink', 'Carbink-degraded']
     # baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
-    baselines = ['Non-FT']
-    # baselines = ['Rep3']
-    # baselines = ['Non-FT', 'Rep3', 'SAFE', 'SAFE-degraded']
-    # baselines = ['SAFE', 'SAFE-degraded']
-    # baselines = ['EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
     baselines = ['SAFE']
     workloads = ['third-party/twitter_trace/cluster6-50m',
                  'third-party/twitter_trace/cluster8-50m',
                  'third-party/twitter_trace/cluster9-50m']
     workloads_amount = [450 * 1024 * 1024, 560 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
-    workload_use = 2
+    workload_use = 0
     # workload_use = workload_idx # index to workloads and workloads_amount
     ratios = [0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0] # 9 points
     ratios = [0.2, 0.4, 0.6, 0.8, 1.0] # 5 points
-    # ratios = [0.7] # 5 points
-    # ratios = [0.2, 0.4, 0.6, 0.8] # 5 points
+    ratios = [0.2] # 5 points
     config = {}
     config ['Non-FT'] = {
         'granularity' : 'object',
@@ -49,17 +43,26 @@ def run_experiments(workload_idx, degraded=False):
         'granularity' : 'object',
         'if_rep' : 'rep3',
     }
-    config['Carbink'] = {
-        'granularity' : 'slab',
-        'if_defrag' : False,
-        'rm_cmpct_num' : str(gc_threads_num)
-    }
-    config['Carbink-degraded'] = {
-        'granularity' : 'slab',
-        'if_defrag' : False,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'degraded' : True
-    }
+    # config['Carbink'] = {
+    #     'granularity' : 'slab',
+    #     'if_defrag' : False,
+    #     'rm_cmpct_num' : str(gc_threads_num)
+    # }
+    # config['Carbink-degraded'] = {
+    #     'granularity' : 'slab',
+    #     'if_defrag' : False,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'degraded' : True
+    # }
+    # config['Carbink'] = {
+    #     'granularity' : 'slab',
+    #     'no_gc' : True,
+    # }
+    # config['Carbink-degraded'] = {
+    #     'granularity' : 'slab',
+    #     'no_gc' : True,
+    #     'degraded' : True
+    # }
     config['SAFE'] = {
         'granularity' : 'object',
         'if_defrag' : True,
@@ -72,14 +75,13 @@ def run_experiments(workload_idx, degraded=False):
     #     'no_gc': True,
     #     'border' : '8KiB',
     # }
-
-    config['SAFE-degraded'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '8KiB',
-        'degraded' : True
-    }
+    # config['SAFE'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'default_gc': True,
+    #     'border' : '8KiB'
+    # }
 
     # config['SAFE-degraded'] = {
     #     'granularity' : 'object',
@@ -88,31 +90,30 @@ def run_experiments(workload_idx, degraded=False):
     #     'degraded' : True
     # }
 
-    config['EC-Cache'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '32B'
-    }
-    config['EC-Cache-degraded'] = {
-        'granularity' : 'object',
-        'if_defrag' : True,
-        'rm_cmpct_num' : str(gc_threads_num),
-        'border' : '32B',
-        'degraded': True
-    }
+    # config['SAFE-degraded'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'default_gc': True,
+    #     'border' : '8KiB',
+    #     'degraded' : True
+    # }
 
-    # config['EC-Cache'] = {
+   # config['SAFE-degraded'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'border' : '8KiB',
+    #     'degraded' : True
+    # }
+
+    # config['SAFE-degraded'] = {
     #     'granularity' : 'object',
     #     'no_gc': True,
-    #     'border' : '32B'
+    #     'border' : '8KiB',
+    #     'degraded' : True
     # }
-    # config['EC-Cache-degraded'] = {
-    #     'granularity' : 'object',
-    #     'no_gc': True,
-    #     'border' : '32B',
-    #     'degraded': True
-    # }
+
     # config['EC-Cache'] = {
     #     'granularity' : 'object',
     #     'if_defrag' : True,
@@ -120,6 +121,40 @@ def run_experiments(workload_idx, degraded=False):
     #     'default_gc': True,
     #     'border' : '32B'
     # }
+    # config['EC-Cache-degraded'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'default_gc': True,
+    #     'border' : '32B',
+    #     'degraded': True
+    # }
+
+    # config['EC-Cache'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'border' : '32B'
+    # }
+    # config['EC-Cache-degraded'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'border' : '32B',
+    #     'degraded': True
+    # }
+
+    # config['EC-Cache'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '32B'
+    # }
+    config['EC-Cache-degraded'] = {
+        'granularity' : 'object',
+        'no_gc': True,
+        'border' : '32B',
+        'degraded': True
+    }
 
     # Base command parts (excluding -z and --border)
     base_command_parts = [

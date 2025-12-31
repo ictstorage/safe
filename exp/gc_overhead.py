@@ -24,8 +24,7 @@ def run_experiments():
                  'third-party/twitter_trace/cluster8-50m',
                  'third-party/twitter_trace/cluster9-50m']
     workloads_amount = [450 * 1024 * 1024, 560 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
-    workload_use = [0, 1, 2]
-    workload_use = [2]
+    workload_use = [0, 1]
     ratios = [0.2]
     config = {}
 

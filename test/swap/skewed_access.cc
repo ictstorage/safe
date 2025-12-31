@@ -4,6 +4,7 @@
 #include "mm/evicting.hh"
 #include "mm/page.hh"
 #include "mm/pageheap.hh"
+#include "mm/rm_cmpc.hh"
 #include "safe_config.hh"
 #include <atomic>
 #include <chrono>
@@ -197,6 +198,9 @@ int main(int argc, char **argv) {
                     auto p99 = all_lats[all_lats.size() * 99 / 100];
                     auto p999 = all_lats[all_lats.size() * 999 / 1000];
                     common::info("[Latency] (ns), mean: %f, p50: %lu, p90: %lu, p99: %lu, p99.9: %lu", mean, p50, p90, p99, p999);
+                }
+                if (mm::if_test_gc_prob) {
+                    common::info("[GC] Prob: %f", ((double)ec::gc_found.load()) / ec::gc_searched.load());
                 }
                 exit(0);
             }

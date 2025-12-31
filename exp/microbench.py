@@ -17,9 +17,10 @@ def run_experiments(workload_idx, degraded=False):
     lats = []
 
     baselines = ['Non-FT', 'Rep3', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
+    baselines = ['SAFE']
 
     object_sizes = ['512B','1KiB', '2KiB', '4KiB','8KiB', '16KiB']
-    object_sizes = ['16KiB']
+    object_sizes = ['512B', '1KiB', '2KiB', '4KiB','8KiB', '16KiB']
 
     config = {}
     config ['Non-FT'] = {
@@ -99,7 +100,7 @@ def run_experiments(workload_idx, degraded=False):
             command += ["-z", size]
             command += ["-t", str(application_threads_num)]
             command += ["--evictor_num", str(evicting_threads_num)]
-            if size == '256B':
+            if size in ['64B', '256B']:
                 command += ["--min_evicting_size", "8"]
             if 'if_defrag' in config[baseline] and config[baseline]['if_defrag']:
                 command.append("--defrag")
@@ -165,6 +166,8 @@ def run_experiments(workload_idx, degraded=False):
                     if "[Latency]" in line:
                         print(f"[EXP]Baseline: {baseline}, Size: {size}, {line.strip()}")
                         lats.append({'Baseline': baseline, 'Size': size, 'Latency': line.strip()})
+                    if "[GC]" in line:
+                        print(line.strip())
                 
                 if throughput is None: # If loop finished without finding the throughput line
                     print("[EXP]Warning: Throughput line not found in output.")

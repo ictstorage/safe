@@ -44,6 +44,7 @@ std::atomic<int> exit_thread_count{0};
 #define PAUSE_BY_TIMEOUT 0
 int record_lat = 1;
 int get_gc_overhead = 1;
+int stat_stripes = 1;
 std::vector<std::vector<uint64_t>> lats;
 
 
@@ -460,7 +461,9 @@ int main(int argc, char **argv) {
         common::info("[FINAL] Throughput: %f kops", final_throughput);
         common::info("[Duration] Duration: %lu ms", final_duration);
         usleep(1000);
-        mm::statistics_remote_usage_lists();
+        if (stat_stripes) {
+            mm::statistics_remote_usage_lists();
+        }
         if (record_lat) {
             std::vector<uint64_t> all_lats;
             for (int i = 0; i < threads_num; i ++) {

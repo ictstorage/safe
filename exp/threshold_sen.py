@@ -10,6 +10,8 @@ all_threads_count = 48
 print_output = False
 # print_output = True
 wait_time = 0
+# degraded_test = False
+degraded_test = True
 def run_experiments():
     # Configuration
     application_threads_num = 32
@@ -24,7 +26,7 @@ def run_experiments():
                  'third-party/twitter_trace/cluster9-50m']
     workloads_amount = [450 * 1024 * 1024, 560 * 1024 * 1024, 200 * 1024 * 1024] # in bytes
     workload_use = [0, 1, 2]
-    workload_use = [1,2]
+    workload_use = [0]
     ratios = [0.2]
     config = {}
     config['SAFE-512B'] = {
@@ -135,7 +137,7 @@ def run_experiments():
                     command += ["--border", config[baseline]['border']]
                 if 'if_non_ft' in config[baseline]:
                     command += ["--non-ft"]
-                if 'degraded' in config[baseline]:
+                if 'degraded' in config[baseline] or degraded_test:
                     command += ["--degraded"]
                 print(f"[EXP]: command for baseline '{baseline}': {' '.join(command)}")
                 try:

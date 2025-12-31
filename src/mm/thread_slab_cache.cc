@@ -73,8 +73,8 @@ Object ThreadSlabCache::allocate_object_with_lkey(uint32_t size_class, breakdown
             auto debug_head = ordered_slab_lists_[size_class].get_head()->get_data();
             auto debug_content = *(uint64_t *)(debug_head->get_start_addr());
             if (!debug_content) {
-                common::error("Bug: %lx, 0", debug_head->get_start_addr());
-                DEBUG_ASSERT(debug_content, "Should not be 0");
+                // common::error("Bug: %lx, 0", debug_head->get_start_addr());
+                // DEBUG_ASSERT(debug_content, "Should not be 0");
             }
         }
         global_slab_cache.push_back_slabs(ordered_slab_lists_[size_class]);

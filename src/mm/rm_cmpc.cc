@@ -643,6 +643,10 @@ uint64_t RemoteMemoryCompaction::remote_memory_compact(int size_class) {
         amount_ += mm::size_map.class_to_pages(size_class) * mm::page_size_ * ec::ec_m;
     }
 
+    if (default_release) {
+        return amount_;
+    }
+
     // Use a limit for compact to aviod GC one size class forever
     while (remote_memory_compaction_stop == 0) {
         // Step 1: Get compactable stripes

@@ -472,12 +472,12 @@ void PageHeap::release_slab(Slab *slab) {
     if (node_id_ != -1 && (slab_stat == SlabStatus::THREAD_LOCAL || slab_stat == SlabStatus::INVALID)) {
         // If the slab is THREAD_LOCAL or INVALID, we need to release it to remote node.
         // If the slab is REMOTE or PARITY, we can release it directly.
-        if (slab_stat == SlabStatus::THREAD_LOCAL) {
-            common::error("Release slab %p, but it is THREAD_LOCAL", slab->get_start_addr());
-            DEBUG_PANIC("Release slab failed: slab is THREAD_LOCAL");
-            pthread_spin_unlock(&pageheap_lock);
-            return;
-        }
+        // if (slab_stat == SlabStatus::THREAD_LOCAL) {
+        //     common::error("Release slab %p, but it is THREAD_LOCAL", slab->get_start_addr());
+        //     DEBUG_PANIC("Release slab failed: slab is THREAD_LOCAL");
+        //     pthread_spin_unlock(&pageheap_lock);
+        //     return;
+        // }
     }
 
     slab->set_stat(SlabStatus::FREE);

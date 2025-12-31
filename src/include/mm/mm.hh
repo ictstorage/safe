@@ -43,6 +43,7 @@ extern std::atomic<uint64_t> merge_update;
 extern std::atomic<uint64_t> merge_release;
 extern std::atomic<uint64_t> merge_add;
 extern bool default_release;
+extern int if_test_gc_prob;
 
 enum CodingMethod {
     CROSS_CODING = 0,
@@ -150,9 +151,11 @@ static inline void statistics_remote_usage_lists() {
     uint64_t total_frag_amount = 0;
     uint64_t total_unreleased_amount = 0;
     uint64_t total_pages_num = 0;
+    uint64_t total_stripe_metadata = 0;
 
     std::vector<uint64_t> size_class_frag_amout;
     for (int i = 0; i < size_map.get_size_class_num(); i++) {
+        uint64_t stripe_metadata_amount_ = 0;
         uint64_t data_amount_ = 0;
         uint64_t holes_amount_ = 0;
         uint64_t frag_amount_ = 0;
@@ -166,9 +169,9 @@ static inline void statistics_remote_usage_lists() {
         }
         if (code == CodingMethod::SELF_CODING || code == CodingMethod::SELF_CODING_ASYNC) {
             auto split_size_class = mm::size_map.get_size_class(mm::size_map.class_to_size(i) / ec::ec_k);
-            ec::slab_stripe_lists_sc_->statistics_stripe_holes(split_size_class, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_, &page_num);
+            ec::slab_stripe_lists_sc_->statistics_stripe_holes(split_size_class, &stripe_metadata_amount_, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_, &page_num);
         } else {
-            ec::slab_stripe_lists_cc_->statistics_stripe_holes(i, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_, &page_num);
+            ec::slab_stripe_lists_cc_->statistics_stripe_holes(i, &stripe_metadata_amount_, &data_amount_, &holes_amount_, &frag_amount_, &unreleased_amount_, &parity_amount_, &page_num);
         }
         // size_class_amout.push_back(data_amount_ + holes_amount_ + frag_amount_ + unreleased_amount_);
         size_class_frag_amout.push_back(holes_amount_ + frag_amount_);
@@ -194,6 +197,7 @@ static inline void statistics_remote_usage_lists() {
         total_frag_amount += frag_amount_;
         total_unreleased_amount += unreleased_amount_;
         total_pages_num += page_num;
+        total_stripe_metadata += stripe_metadata_amount_;
     }
     for (int i = 0; i < size_class_frag_amout.size(); i ++) {
         auto s__ = size_class_frag_amout[i];
@@ -212,6 +216,7 @@ static inline void statistics_remote_usage_lists() {
                 (double)total_parity_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount),
                 (double)total_holes_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount),
                 (double)total_frag_amount / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount));
+    common::info("Total stripe metadata: %f", (double)total_stripe_metadata / (total_data_amount + total_holes_amount + total_frag_amount + total_parity_amount));
     common::info("==================================================================");
 }
 

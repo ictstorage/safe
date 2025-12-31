@@ -1,3 +1,4 @@
+#include "mm/mm.hh"
 #include "common/concurrent_map.hh"
 #include "common/debug_assert.hh"
 #include "mm/global_slab_cache.hh"
@@ -17,6 +18,7 @@ const SizeMap size_map;
 GlobalSlabCache global_slab_cache;
 PageHeap *l_pageheap;
 std::vector<PageHeap *> r_pageheaps;
+int if_test_gc_prob = 0;
 
 //==============================================================================
 // Slab ID
