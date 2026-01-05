@@ -37,6 +37,7 @@ uint64_t RemotablePointer::address_prefix = 0;
 Granularity granularity_ = slab_granularity;
 bool set_hole_on_swapping = true;
 volatile int pointer_exit_flag = 0;
+std::atomic<uint64_t> swap_in_amount{0};
 
 // Used for debugging obj metadata
 #if (DEBUG_OBJ_METADATA)
@@ -98,6 +99,7 @@ int get_failure_node_id() {
 }
 
 void dump_breakdown() {
+    common::info("Swap-in Amount: %lu", swap_in_amount.load());
     common::info("Evict Amount: %lu", mm::get_evict_amount());
     common::info("Evict Time: %lu ms", mm::get_evict_time() / 1000 / 1000);
 #if (BREAKDOWN_EXP)
@@ -2024,6 +2026,7 @@ void RemotablePointer::fetch_remote_slab(uint64_t remote_slab_id,
         }
     }
     auto end_allocation_time = std::chrono::high_resolution_clock::now();
+    swap_in_amount += slab_remote->get_num_pages() * mm::page_size_;
 
     // new_slab->set_size_class(slab_remote->get_size_class());
     void *new_slab_addr = new_slab->get_start_addr();
@@ -2388,6 +2391,7 @@ void* RemotablePointer::dereference(uint32_t object_allocation_timeout) {
                     DEBUG_PANIC("");
                 }
                 #endif
+                swap_in_amount += mm::size_map.class_to_size(size_class_);
             }
             start = std::chrono::high_resolution_clock::now();
             continue;

@@ -14,6 +14,8 @@ def run_experiments(workload_idx, degraded=False):
     # Configuration
     application_threads_num = 32
     evicting_threads_num = 8
+    # application_threads_num = 8
+    # evicting_threads_num = 32
     filtering_threads_num = 4
     gc_threads_num = 4
     lats = []
@@ -43,11 +45,11 @@ def run_experiments(workload_idx, degraded=False):
         'granularity' : 'object',
         'if_rep' : 'rep3',
     }
-    # config['Carbink'] = {
-    #     'granularity' : 'slab',
-    #     'if_defrag' : False,
-    #     'rm_cmpct_num' : str(gc_threads_num)
-    # }
+    config['Carbink'] = {
+        'granularity' : 'slab',
+        'if_defrag' : False,
+        'rm_cmpct_num' : str(gc_threads_num)
+    }
     # config['Carbink-degraded'] = {
     #     'granularity' : 'slab',
     #     'if_defrag' : False,
