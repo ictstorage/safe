@@ -24,6 +24,11 @@ To get started with SAFE, follow these steps:
     ```
 3. Follow the installation instructions in the `INSTALL.md` file.
 
+## Configuration
+
+### Config Span Size
+Span size is determined in compilation time. You can adjust the span size by modifying the `SPAN_SHIFT` variable in the `page.hh` file and recompiling the project.
+
 ## Usage
 
 ## Contact

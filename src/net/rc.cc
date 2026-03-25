@@ -314,6 +314,7 @@ ReliableConnection::ReliableConnection(uint32_t max_send_wr,
     }
     if (ibv_modify_qp(qp, &qp_attr, IBV_QP_STATE | IBV_QP_AV | IBV_QP_PATH_MTU | IBV_QP_DEST_QPN |
     IBV_QP_RQ_PSN | IBV_QP_MAX_DEST_RD_ATOMIC | IBV_QP_MIN_RNR_TIMER)) {
+        // May be need reconfig rdma_config.json for correct gid_idx
         common::error("Failed to modify QP to RTR");
         exit(1);
     }

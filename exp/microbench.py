@@ -8,6 +8,7 @@ import time
 
 all_threads_count = 48
 print_output = False
+# print_output = True
 def run_experiments(workload_idx, degraded=False):
     # Configuration
     application_threads_num = 32

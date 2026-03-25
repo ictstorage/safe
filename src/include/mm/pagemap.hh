@@ -1,6 +1,7 @@
 #ifndef PAGEMAP_HH
 #define PAGEMAP_HH
 
+#include "common/debug_assert.hh"
 #include "common/debug_info.hh"
 #include "mm/page.hh"
 #include <cstdint>
@@ -12,7 +13,22 @@ public:
     PageMap(uint32_t first_level_bit, uint32_t second_level_bit, uint32_t find_limit)
         : first_level_bit(first_level_bit), second_level_bit(second_level_bit), find_limit(find_limit) {
         if (first_level_bit + second_level_bit + mm::page_shift_ != 48) {
-            common::error("PageMap: first_level_bit + second_level_bit + page_shift_ must be 48");
+            // common::error("PageMap: first_level_bit + second_level_bit + page_shift_ must be 48");
+            if (mm::page_shift_ == 12) {
+                first_level_bit = 20;
+                second_level_bit = 16;
+                common::info("Current span size : %d KiB", 1 << (mm::page_shift_ - 10));
+            } else if (mm::page_shift_ == 11) {
+                first_level_bit = 20;
+                second_level_bit = 17;
+                common::info("Current span size : %d KiB", 1 << (mm::page_shift_ - 10));
+            } else {
+                common::error("Unsupported span size, only support 2KiB, 4KiB and 8KiB");
+                DEBUG_PANIC("Unsupported span size, only support 2KiB, 4KiB and 8KiB");
+            }
+            common::info(
+                "PageMap: first_level_bit + second_level_bit + page_shift_ must be 48. Adjust default values."
+            );
         }
 
         first_level_mask = (1 << first_level_bit) - 1;

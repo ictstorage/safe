@@ -26,3 +26,6 @@ figures/
 plot/data/
 *.csv
 third-party/ibm_docker_trace/data_centers
+gc_overhead.txt
+usage_res.txt
+

@@ -26,6 +26,7 @@ unsigned char *invert_matrix = nullptr;
 unsigned int decode_index[16] = {0};
 unsigned char *g_tbls = nullptr;
 unsigned char *g_de_tbls = nullptr;
+int n_try = 16;
 
 std::atomic<uint64_t> stripe_id_counter{0};
 common::ConcurrentMap<stripe_id_t, ObjectStripe *> stripe_map;
@@ -488,7 +489,7 @@ int SlabStripeListsFineLock::batch_find_merge_able_stripes(int size_class, int m
                     consenquet_failed = 0;
                 } else {
                     consenquet_failed += 1;
-                    if (consenquet_failed == 16) {
+                    if (consenquet_failed == n_try) {
                         gc_searched += 1;
                         consenquet_failed = 0;
                     }
@@ -585,7 +586,7 @@ void SlabStripeListsFineLock::statistics_stripe_holes(int size_class, uint64_t *
         if (using_slab != 0) {
             *hole_amount += (ec_k - using_slab) * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
             *parity_amount += ec_p * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
-            *stripe_metadata_amount += 8 * ec_m + 16 + ec_m * (8 * (mm::size_map.class_to_pages(size_class) % 64 + 1 + 1));
+            *stripe_metadata_amount += 16 * ec_m + 16 + ec_m * (8 * (mm::size_map.get_object_num_per_slab(size_class) / 64 + 1 + 1));
         } else {
             *uncollected_amount += ec_m * mm::size_map.class_to_size(size_class) * mm::size_map.get_object_num_per_slab(size_class);
         }

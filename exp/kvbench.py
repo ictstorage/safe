@@ -14,18 +14,17 @@ def run_experiments(workload_idx, degraded=False):
     # Configuration
     application_threads_num = 32
     evicting_threads_num = 8
-    # application_threads_num = 8
-    # evicting_threads_num = 32
+    # application_threads_num = 36
+    # evicting_threads_num = 4
     filtering_threads_num = 4
     gc_threads_num = 4
     lats = []
     usage = []
 
     baselines = ['Non-FT', 'Rep3', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    # baselines = ['Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
-    # baselines = ['Carbink', 'Carbink-degraded']
     # baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
     baselines = ['SAFE']
+    # baselines = ['Carbink']
     workloads = ['third-party/twitter_trace/cluster6-50m',
                  'third-party/twitter_trace/cluster8-50m',
                  'third-party/twitter_trace/cluster9-50m']
@@ -40,7 +39,6 @@ def run_experiments(workload_idx, degraded=False):
         'granularity' : 'object',
         'if_non_ft' : 'non-ft',
     }
-
     config ['Rep3'] = {
         'granularity' : 'object',
         'if_rep' : 'rep3',
