@@ -8,6 +8,7 @@ This repository contains the implementation and evaluation artifacts for our pap
 - rdma-core
 - isal
 - numactl
+- Intel tbb
 
 ## Installation and Setup
 
@@ -64,7 +65,14 @@ python3 exp/kvbench.py
 
 ### Run Other Baselines
 We speficy the aruments for each baseline in the `exp/microbench.py` and `exp/kvbench.py` files.
-For example, to run Carbink, you
+For example, Carbink:
+```py
+config['Carbink'] = {
+	'granularity' : 'slab',
+	'if_defrag' : False,
+	'rm_cmpct_num' : str(gc_threads_num)
+}
+```
 ## Configuration
 
 ### Config Span Size
