@@ -64,7 +64,7 @@ python3 exp/kvbench.py
 ```
 
 ### Run Other Baselines
-We speficy the aruments for each baseline in the `exp/microbench.py` and `exp/kvbench.py` files.
+We specify the aruments for each baseline in the `exp/microbench.py` and `exp/kvbench.py` files.
 For example, Carbink:
 ```py
 config['Carbink'] = {
