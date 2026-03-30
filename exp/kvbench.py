@@ -23,7 +23,7 @@ def run_experiments(workload_idx, degraded=False):
 
     baselines = ['Non-FT', 'Rep3', 'Carbink', 'Carbink-degraded', 'EC-Cache', 'EC-Cache-degraded', 'SAFE', 'SAFE-degraded']
     # baselines = ['Non-FT', 'Carbink', 'EC-Cache', 'SAFE']
-    baselines = ['SAFE']
+    # baselines = ['SAFE']
     # baselines = ['Carbink']
     workloads = ['third-party/twitter_trace/cluster6-50m',
                  'third-party/twitter_trace/cluster8-50m',
@@ -48,113 +48,43 @@ def run_experiments(workload_idx, degraded=False):
         'if_defrag' : False,
         'rm_cmpct_num' : str(gc_threads_num)
     }
-    # config['Carbink-degraded'] = {
-    #     'granularity' : 'slab',
-    #     'if_defrag' : False,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'degraded' : True
-    # }
-    # config['Carbink'] = {
-    #     'granularity' : 'slab',
-    #     'no_gc' : True,
-    # }
-    # config['Carbink-degraded'] = {
-    #     'granularity' : 'slab',
-    #     'no_gc' : True,
-    #     'degraded' : True
-    # }
+
+    config['Carbink-degraded'] = {
+        'granularity' : 'slab',
+        'if_defrag' : False,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'degraded' : True
+    }
+
     config['SAFE'] = {
         'granularity' : 'object',
         'if_defrag' : True,
         'rm_cmpct_num' : str(gc_threads_num),
         'border' : '8KiB'
     }
+    config['SAFE-degraded'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '8KiB',
+        'degraded' : True
+    }
 
-    # config['SAFE'] = {
-    #     'granularity' : 'object',
-    #     'no_gc': True,
-    #     'border' : '8KiB',
-    # }
-    # config['SAFE'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'default_gc': True,
-    #     'border' : '8KiB'
-    # }
+    config['EC-Cache'] = {
+        'granularity' : 'object',
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
+        'border' : '32B'
+    }
 
-    # config['SAFE-degraded'] = {
-    #     'granularity' : 'object',
-    #     'no_gc': True,
-    #     'border' : '8KiB',
-    #     'degraded' : True
-    # }
-
-    # config['SAFE-degraded'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'default_gc': True,
-    #     'border' : '8KiB',
-    #     'degraded' : True
-    # }
-
-   # config['SAFE-degraded'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '8KiB',
-    #     'degraded' : True
-    # }
-
-    # config['SAFE-degraded'] = {
-    #     'granularity' : 'object',
-    #     'no_gc': True,
-    #     'border' : '8KiB',
-    #     'degraded' : True
-    # }
-
-    # config['EC-Cache'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'default_gc': True,
-    #     'border' : '32B'
-    # }
-    # config['EC-Cache-degraded'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'default_gc': True,
-    #     'border' : '32B',
-    #     'degraded': True
-    # }
-
-    # config['EC-Cache'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '32B'
-    # }
-    # config['EC-Cache-degraded'] = {
-    #     'granularity' : 'object',
-    #     'if_defrag' : True,
-    #     'rm_cmpct_num' : str(gc_threads_num),
-    #     'border' : '32B',
-    #     'degraded': True
-    # }
-
-    # config['EC-Cache'] = {
-    #     'granularity' : 'object',
-    #     'no_gc': True,
-    #     'border' : '32B'
-    # }
     config['EC-Cache-degraded'] = {
         'granularity' : 'object',
-        'no_gc': True,
+        'if_defrag' : True,
+        'rm_cmpct_num' : str(gc_threads_num),
         'border' : '32B',
         'degraded': True
     }
+
 
     # Base command parts (excluding -z and --border)
     base_command_parts = [
@@ -343,3 +273,41 @@ if __name__ == "__main__":
     else:
         print("failed to acquire server_coordinator's lock")
     kill_all_mn_runtime(1)
+
+
+    # Configuration for debuging.
+    # config['Carbink'] = {
+    #     'granularity' : 'slab',
+    #     'no_gc' : True,
+    # }
+    # config['Carbink-degraded'] = {
+    #     'granularity' : 'slab',
+    #     'no_gc' : True,
+    #     'degraded' : True
+    # }
+    # config['SAFE'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '8KiB',
+    # }
+    # config['SAFE'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'default_gc': True,
+    #     'border' : '8KiB'
+    # }
+    # config['SAFE-degraded'] = {
+    #     'granularity' : 'object',
+    #     'no_gc': True,
+    #     'border' : '8KiB',
+    #     'degraded' : True
+    # }
+    # config['SAFE-degraded'] = {
+    #     'granularity' : 'object',
+    #     'if_defrag' : True,
+    #     'rm_cmpct_num' : str(gc_threads_num),
+    #     'default_gc': True,
+    #     'border' : '8KiB',
+    #     'degraded' : True
+    # }

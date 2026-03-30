@@ -41,13 +41,12 @@ To get started with SAFE, follow these steps:
     ```sh
     echo 4096 > /sys/devices/system/node/nodeX/hugepages/hugepages-2048kB/nr_hugepages
     ```
-    X is the node id, use the node id of RNIC to bind the memory on
-    the same node to the RNIC. You can check the hugepage configuration by running the following command:
+    X is the numa_node id, use the numa_node id of RNIC to make sure binding the memory and RNIC to the same node. You can check the NUMA node of the RNIC by running the following command:
 
     ```sh
     python3 scripts/start_tmux.py
     ```
-    It will check the hugepage and NUMA configuration on each memory nodes. Then it will write the configuration into '/tmp/remote_prerequisites.txt'. You can check the file and make sure the hugepage and NUMA configuration is correct.
+    It will check the hugepage and NUMA configuration on each memory nodes. Then it will write the configuration into `/tmp/remote_prerequisites.txt`. You can check the file and make sure the hugepage and NUMA configuration is correct.
 
 
 ## Evaluation
@@ -57,11 +56,15 @@ To get started with SAFE, follow these steps:
 python3 exp/microbench.py
 ```
 ### Twitter Trace
-You need to download the Twitter trace.
+You need to download the Twitter trace for the experiment.
 Follow the instructions in third-party/twitter-trace/README.md to download the trace and put the trace file in `third-party/twitter-trace/`. Then you can run the following command to run the Twitter trace experiment:
 ```sh
 python3 exp/kvbench.py
 ```
+
+### Run Other Baselines
+We speficy the aruments for each baseline in the `exp/microbench.py` and `exp/kvbench.py` files.
+For example, to run Carbink, you
 ## Configuration
 
 ### Config Span Size
