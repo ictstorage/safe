@@ -12,12 +12,11 @@ This repository contains the implementation and evaluation artifacts for our pap
 
 ## Installation and Setup
 
+SAFE runs on 1 compute node and 6 memory nodes.
 To get started with SAFE, follow these steps:
 
-1. Clone the repository:
-    ```sh
-    git clone (FOR ANONYMOUS)
-    ```
+1. Download the repository to all nodes.
+
 2. Navigate to the project directory:
     ```sh
     cd SAFE
@@ -45,13 +44,14 @@ To get started with SAFE, follow these steps:
     X is the numa_node id, use the numa_node id of RNIC to make sure binding the memory and RNIC to the same node. You can check the NUMA node of the RNIC by running the following command:
 
     ```sh
+    # Only run on the compute node
     python3 scripts/start_tmux.py
     ```
     It will check the hugepage and NUMA configuration on each memory nodes. Then it will write the configuration into `/tmp/remote_prerequisites.txt`. You can check the file and make sure the hugepage and NUMA configuration is correct.
 
 
 ## Evaluation
-
+Run the exp scripts on compute node. The script will start and kill MN runtime automatically.
 ### Microbechmarks
 ```sh
 python3 exp/microbench.py
