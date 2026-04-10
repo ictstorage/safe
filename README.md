@@ -68,7 +68,7 @@ We specify the aruments for Carbink in the `exp/microbench.py` and `exp/kvbench.
 ```py
 config['Carbink'] = {
 	'granularity' : 'slab',
-	'if_defrag' : False,
+	'if_defrag' : False, # No span-internal GC
 	'rm_cmpct_num' : str(gc_threads_num)
 }
 ```
