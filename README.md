@@ -63,9 +63,8 @@ Follow the instructions in third-party/twitter-trace/README.md to download the t
 python3 exp/kvbench.py
 ```
 
-### Run Other Baselines
-We specify the aruments for each baseline in the `exp/microbench.py` and `exp/kvbench.py` files.
-For example, Carbink:
+### Run Carbink 
+We specify the aruments for Carbink in the `exp/microbench.py` and `exp/kvbench.py` files.
 ```py
 config['Carbink'] = {
 	'granularity' : 'slab',
@@ -73,6 +72,24 @@ config['Carbink'] = {
 	'rm_cmpct_num' : str(gc_threads_num)
 }
 ```
+
+### Run Hydra(obj) and Rep3
+We specify the aruments for them in the `exp/microbench.py` and `exp/kvbench.py` files.
+```py
+config['Hydra(obj)'] = {
+	'granularity' : 'object',
+	'if_defrag' : True,
+	'rm_cmpct_num' : str(gc_threads_num),
+	'border' : '32B'
+}
+
+config ['Rep3'] = {
+	'granularity' : 'object',
+	'if_rep' : 'rep3',
+}
+```
+
+
 ## Configuration
 
 ### Config Span Size
