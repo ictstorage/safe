@@ -98,6 +98,3 @@ Span size is determined in compilation time. You can adjust the span size by mod
 ### Other Configurations
 Other configurations, such as the thread count, can be adjusted in the the command line arguments when running the experiments. You can check the `src/safe_config.cc` file for more details on the available configurations and their default values.
 
-## Contact
-
-For any questions or inquiries, please contact us at [anonymous@anonymous.com](mailto:email@example.com).
