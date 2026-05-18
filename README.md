@@ -1,4 +1,4 @@
-# SAFE (Size-Aware Far Memory)
+# SAFE (Size-Aware Far Memory with Erasure Coding)
 
 This repository contains the implementation and evaluation artifacts for our paper "Size-Aware Far Memory with Erasure Coding".
 
